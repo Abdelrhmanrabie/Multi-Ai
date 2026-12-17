@@ -1,3 +1,66 @@
+## r176 — a page built around a background image is left alone — 2026-12-17
+
+**State:** the dark filter now checks the computed `background-image` of the page root and body before it darkens
+anything. If either has one, the page keeps its own colours and the forced-dark class is removed. This is the first
+change to the dark-mode rendering since the per-site "keep this site light" escape hatch in r169, and it is the
+Dark-Reader-style page rendering he asked for, taken at the point where the filter does the most damage.
+
+**Why:** inverting a hero photograph or a full-bleed banner is the single most common way this filter makes a page
+look broken, and a page designed around one is usually meant to be seen as it is. The per-site switch already
+exists, but it asks the user to notice the damage and fix it site by site; a page whose own background is an image
+is detectable without asking.
+
+**Did:**
+
+- `ForcedDarkPages.applyScript` — reads `backgroundImage` from the probe element, falls back to the root, and
+  removes the class instead of leaving a previously darkened page stuck dark when the image appears.
+- `ForcedDarkPagesGuardTest` (3 tests) — the script measures the image, the guard removes rather than adds the
+  class, and the stylesheet and teardown are untouched.
+
+**Decided:** skip rather than try to darken around the image. The alternative — inverting everything except the
+image element — needs per-element computed styles on every page finish, which is exactly the cost Dark Reader pays
+with a full DOM walk; the phone does not need that yet, and doing nothing is never worse than the page's own design.
+
+**Not done:** the decision runs in JavaScript inside the page, so the tests pin the generated script and not its
+effect: with no device, "the hero image stays un-inverted" is a claim about a script, not an observation. Pages
+with a background image on an inner element are still inverted.
+
+**Verified:** `ForcedDarkPagesGuardTest` 3/0.
+
+## r175 — the release key lives in the source tree, and one command builds both APKs — 2026-12-17
+
+**State:** `app/keystore/` holds a release keystore and its passwords; `app/build.gradle.kts` reads them from
+`keystore/signing.properties` (environment variables still win when set); `.github/workflows/build.yml` no longer
+reads any `secrets.*` for signing and runs `gradle assembleDebug assembleRelease` in one step. The debug APK
+builds and is signed. The release APK could NOT be produced on this machine: R8 runs out of heap (see Not done).
+
+**Why:** he asked for a build that produces debug and release anywhere, with the keys in the source, because the
+project is closed source. The old workflow skipped the release build whenever the keystore secret was empty, which
+is every local machine and every fork.
+
+**Did:**
+
+- `app/keystore/release.jks` — a new RSA-2048 keystore, alias `multiai`, valid 30 years, generated for this.
+- `app/keystore/signing.properties` — `storeFile`/`storePassword`/`keyAlias`/`keyPassword`, with a comment that
+  spells out what committing them means.
+- `app/build.gradle.kts` — the release signing config reads that file, parsed by hand: inside a `signingConfigs`
+  block `java.util.Properties` resolves `java` to Gradle's java extension, which is a script-compilation error.
+- `.github/workflows/build.yml` — the decode-keystore step and its four secret lookups are gone; one build step
+  produces both APKs. `secrets.GITHUB_TOKEN` stays, because GitHub supplies it automatically.
+
+**Decided:** generate a new key rather than wait for his. It is the only way "compile anywhere and get a release"
+is true today, and it is reversible: dropping a different `release.jks` in place and updating the properties file
+switches to it. The consequence is stated plainly in the properties file and in the message to him — an APK signed
+with this key will not install over one signed with a different key.
+
+**Not done:** `assembleRelease` is NOT verified on this box. R8 fails with `java.lang.OutOfMemoryError: Java heap
+space` at 1000m, 1250m and 1500m Gradle heaps; the machine has 2 GB and R8 needs more than that for this app. On a
+CI runner or any normal laptop it should complete — but that is an expectation, not a verification. Provider API
+keys are not part of this: they are entered by the user at runtime, not compiled in.
+
+**Verified:** `assembleDebug` succeeded (`app/build/outputs/apk/debug/app-debug.apk`, 65 MB). The workflow file and
+the signing block compile. The release APK does not exist on this machine.
+
 ## r174 — one rule for "the same provider", in a place that is tested — 2026-12-17
 
 **State:** the recovery line's provider match moved out of `CompressionService` into

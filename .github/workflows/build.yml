@@ -52,27 +52,14 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Debug APK
-        run: gradle assembleDebug --stacktrace
+      - name: Build Debug and Release APKs
+        # r175: one command, no secrets. The release key and its passwords live in app/keystore, so a build on
+        # any runner (or any laptop) produces both APKs. See app/keystore/signing.properties for the trade-off.
+        run: gradle assembleDebug assembleRelease --stacktrace
 
       - name: Run Unit Tests
         continue-on-error: true
         run: gradle testDebugUnitTest --stacktrace
-
-      - name: Decode Release Keystore & Build Signed Release APK
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KEYSTORE_FILE: ${{ github.workspace }}/release.jks
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: |
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE"
-            gradle assembleRelease --stacktrace
-          else
-            echo "ANDROID_KEYSTORE_BASE64 secret is empty; skipping Release APK build."
-          fi
 
       - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4

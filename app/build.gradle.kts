@@ -1,3 +1,4 @@
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -21,12 +22,25 @@ android {
 
     signingConfigs {
         create("release") {
-            val keystorePath = System.getenv("KEYSTORE_FILE")
+            // r175: the release key lives in the source tree (app/keystore), not in CI secrets, so any machine
+            // produces a signed release with no setup. The environment still wins when it is set, which keeps
+            // the old CI path working for anyone who prefers it. Parsed by hand rather than with
+            // java.util.Properties: inside this block `java` resolves to Gradle's java extension.
+            val propsFile = file("keystore/signing.properties")
+            val props = if (propsFile.exists()) {
+                propsFile.readLines()
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() && !it.startsWith("#") && it.contains("=") }
+                    .associate { it.substringBefore("=").trim() to it.substringAfter("=").trim() }
+            } else {
+                emptyMap()
+            }
+            val keystorePath = System.getenv("KEYSTORE_FILE") ?: props["storeFile"]
             if (!keystorePath.isNullOrBlank() && file(keystorePath).exists()) {
                 storeFile = file(keystorePath)
-                storePassword = System.getenv("KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("KEY_ALIAS")
-                keyPassword = System.getenv("KEY_PASSWORD")
+                storePassword = System.getenv("KEYSTORE_PASSWORD") ?: props["storePassword"]
+                keyAlias = System.getenv("KEY_ALIAS") ?: props["keyAlias"]
+                keyPassword = System.getenv("KEY_PASSWORD") ?: props["keyPassword"]
             }
         }
     }

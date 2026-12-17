@@ -82,6 +82,18 @@ object ForcedDarkPages {
                 luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
               }
             }
+            // r176: a page whose own background is an image is left alone. Inverting a photograph or a hero
+            // banner is the single most common way this filter makes a page look broken, and a page built around
+            // a full-bleed image is usually designed to be seen as it is. Doing nothing is the safer answer.
+            var bgImage = 'none';
+            try { bgImage = getComputedStyle(probe).backgroundImage || 'none'; } catch (_) {}
+            if (!bgImage || bgImage === 'none') {
+              try { bgImage = getComputedStyle(root).backgroundImage || 'none'; } catch (_) {}
+            }
+            if (bgImage && bgImage !== 'none') {
+              if (root.classList.contains('$CLASS')) root.classList.remove('$CLASS');
+              return;
+            }
             if (luminance < $DARK_LUMINANCE_THRESHOLD) {
               if (root.classList.contains('$CLASS')) root.classList.remove('$CLASS');
               return;
