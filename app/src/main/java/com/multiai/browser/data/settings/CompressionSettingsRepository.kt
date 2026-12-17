@@ -538,7 +538,9 @@ data class CompressionSettings(
          * The endpoints a request may be sent to, in the order they will be tried.
          *
          * The active endpoint comes first — the one the user is looking at in Settings — then every enabled
-         * profile in priority order. An endpoint is offered once: a profile that repeats the active one adds
+         * profile **in the order they are listed**. r188: this comment said "in priority order" and there is no
+         * priority field on [ApiProfile]; the order a user sees in Settings is the order a request walks, which is
+         * the truth worth writing down. An endpoint is offered once: a profile that repeats the active one adds
          * nothing, and two profiles on the same base URL and model are the same place to send a request.
          * Nothing that free-only mode refuses is offered, and a keyed endpoint with no key is skipped rather
          * than tried and refused (a local one needs no key, so it is kept).

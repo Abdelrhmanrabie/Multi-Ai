@@ -1,3 +1,115 @@
+## r190 — the dark filter measures the page again when it changes — 2026-12-17
+
+**State:** the injected script installs one debounced `MutationObserver` per document and re-runs the measurement
+when the page's DOM changes. The teardown disconnects it.
+
+**Why:** the filter measured the page once, on page finish, and never looked again. Every single-page app and every
+lazily loaded article paints its content after that point, so the measurement was taken on an empty body — the root's
+default background, usually white — and whatever appeared afterwards was judged by a decision made before it existed.
+That is the difference between "dark mode mostly works" and Dark Reader, whose whole design is to keep watching.
+
+**Did:**
+
+- `ForcedDarkPages.applyScript` — the measure-and-apply body moved into a local `apply()` function; it is called once
+  immediately, and again from an observer on `documentElement` (`childList`, `subtree`).
+- The observer is guarded by a window property (`OBSERVER_NAME`), so re-injecting on a history change or a restored
+  tab does not stack observers; the re-measure is debounced at 250 ms because a rendering list fires mutations
+  hundreds of times.
+- `teardownScript` — disconnects the observer and clears the handle. A filter that is off must not leave something
+  measuring the page.
+- `ForcedDarkPagesGuardTest` — three cases: the observer exists and is debounced and single, the teardown disconnects
+  it, and r176's image guard still runs before the luminance check after the restructure.
+
+**Decided:** `childList`/`subtree` only, no attribute watching. Class and style changes are the ones that would matter,
+but they are also the ones this script itself makes — watching them would have the observer react to its own work.
+250 ms is long enough to coalesce a render and short enough that the page does not flash light for a noticeable time.
+
+**Not done:** the observer's behaviour is JavaScript and cannot be executed here — the tests pin what the script
+contains and the order of its guards, not what a browser does with it. No device was run.
+
+**Verified:** `ForcedDarkPagesGuardTest` 6/0, `DarkModeDecisionTest` 3/0, `compileDebugKotlin` succeeded.
+
+## r189 — free-only mode says how many providers it left out — 2026-12-17
+
+**State:** with free-only mode on, the Provider status block says how many configured providers are left out of the
+list ("Free-only mode is on, so 2 configured providers are left out of this list"). Nothing is said when the count is
+zero.
+
+**Why:** free-only mode removes providers from the chain, and the status list is built from the chain — so turning the
+switch on makes rows disappear. A list that quietly gets shorter reads as "the app forgot my providers", and the one
+place a user would look to understand it was the screen that had already dropped the explanation. r178 counted the
+skips for the all-refused message; the screen never showed it.
+
+**Did:**
+
+- `SettingsScreen` — one line under the Provider status description, built from
+  `CompressionSettings.freeOnlySkippedCount(currentSettings)`, singular and plural spelled separately so the sentence
+  reads like English rather than a template.
+- `FreeOnlyModeTest` — a case that asserts both halves at once: the chain keeps exactly the on-device provider, and
+  the count the screen shows is exactly the number the chain left out.
+
+**Decided:** the count, not the names. The rows that remain already say which providers survived; naming the missing
+ones would mean listing providers the user cannot act on from this screen (the fix is the switch or the provider's
+plan, both elsewhere).
+
+**Not done:** the sentence is compile-verified only — no device here. It appears only while the switch is on, which is
+the only time it is true.
+
+**Verified:** `FreeOnlyModeTest` 10/0 including the new case, `compileDebugKotlin` succeeded.
+
+## r188 — the chain walks the order the user sees, and says so — 2026-12-17
+
+**State:** `failoverChain`'s doc comment no longer claims a "priority order". It says what the code does: the active
+endpoint, then every enabled profile in the order they are listed. A test now pins that order.
+
+**Why:** the comment described a priority field that `ApiProfile` does not have. A comment that promises an ordering
+the code cannot produce is worse than no comment: the next round reads it, believes the chain is already ordered by
+something, and adds a second ordering rule on top — which is how a chain ends up walking in an order nobody can
+explain. I read it that way myself this round and had to check the data class to find out it was false.
+
+**Did:**
+
+- `failoverChain` — comment corrected, with the r188 note saying why it changed.
+- `FailoverChainTest` — a case pinning the real order: active endpoint first, then the profiles in list order, with
+  the base URLs asserted in sequence.
+
+**Decided:** correct the comment rather than add a `priority` field. A field would need a UI to set it, a migration
+for existing profiles, and a tie-break rule; list order already gives the user control (reorder the profiles) and
+needs none of that. If reordering by drag becomes a request, the field comes then.
+
+**Not done:** no UI to reorder profiles. The order is whatever the profiles list holds, which today is the order they
+were added.
+
+**Verified:** `FailoverChainTest` 8/0 including the new case, `compileDebugKotlin` succeeded.
+
+## r187 — an excluded site stays light when the app comes back — 2026-12-17
+
+**State:** `syncDarkModeSettings` decides per WebView, using the same rule the page-load paths use. A site the user
+excluded from dark mode is no longer darkened on the next `onResume`.
+
+**Why:** the per-URL decision (`darkModeEnabledFor`) existed and the load paths used it, but the sync — which runs
+when the setting is toggled *and* on every `onResume` from `MainActivity` — applied the global flag to every WebView.
+So the override lasted until the user left the app: come back, and the excluded page was darkened again, against an
+explicit choice, with nothing on screen to explain it. r168 built the override and this was the path that quietly
+undid it.
+
+**Did:**
+
+- `DarkModeDecision.forUrl(enabled, overrides, url)` — the rule on its own, so it can be held without a WebView.
+- `WebViewPool.darkModeEnabledFor` — delegates to it; one rule, two callers.
+- `syncDarkModeSettings` — computes the decision per instance from `webView.url` and injects the matching script,
+  instead of building one script from the global flag for all of them.
+- `DarkModeDecisionTest` (3 tests) — an excluded site stays light while another is darkened, turning dark mode off
+  wins over everything, and no storage means nothing is excluded.
+
+**Decided:** the decision moved into its own object rather than being made public on `WebViewPool`. The pool needs a
+WebView to exist, and a rule that cannot be tested without Android is a rule that gets re-derived by the next caller.
+
+**Not done:** the injection itself is still untestable here — it needs a WebView. What is tested is the decision the
+injection is based on, which is where the bug was.
+
+**Verified:** `DarkModeDecisionTest` 3/0, `DarkSiteOverridesTest` 6/0, `compileDebugKotlin` succeeded.
+
 ## r186 — a resting provider can be cleared by hand — 2026-12-17
 
 **State:** the provider status list has a "Try again" button on every row that is resting. It forgets that one

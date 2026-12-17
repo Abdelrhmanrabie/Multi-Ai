@@ -26,6 +26,9 @@ object ForcedDarkPages {
     /** The class that switches the filter on. One name, used by the stylesheet and the script alike. */
     const val CLASS = "__multiai_forced_dark"
 
+    /** r190: the window property that holds the one observer for a document. */
+    const val OBSERVER_NAME = "__multiAiDarkObserver"
+
     const val STYLE_ID = "__multiai_forced_dark_style"
 
     /**
@@ -57,49 +60,66 @@ object ForcedDarkPages {
      */
     fun applyScript(): String = """
         (function() {
-          try {
-            var root = document.documentElement;
-            if (!root) return;
-            if (document.head && !document.getElementById('$STYLE_ID')) {
-              var style = document.createElement('style');
-              style.id = '$STYLE_ID';
-              style.textContent = ${jsString(stylesheet())};
-              document.head.appendChild(style);
-            }
-            var probe = document.body || root;
-            var bg = '';
-            try { bg = getComputedStyle(probe).backgroundColor || ''; } catch (_) {}
-            if (!bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)') {
-              try { bg = getComputedStyle(root).backgroundColor || ''; } catch (_) {}
-            }
-            var luminance = 1.0;
-            var match = /rgba?\(([^)]+)\)/.exec(bg || '');
-            if (match) {
-              var parts = match[1].split(',');
-              var r = parseFloat(parts[0]), g = parseFloat(parts[1]), b = parseFloat(parts[2]);
-              var a = parts.length > 3 ? parseFloat(parts[3]) : 1;
-              if (!isNaN(r) && !isNaN(g) && !isNaN(b) && (isNaN(a) || a > 0.05)) {
-                luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+          var root = document.documentElement;
+          if (!root) return;
+          var apply = function() {
+            try {
+              if (document.head && !document.getElementById('$STYLE_ID')) {
+                var style = document.createElement('style');
+                style.id = '$STYLE_ID';
+                style.textContent = ${jsString(stylesheet())};
+                document.head.appendChild(style);
               }
-            }
-            // r176: a page whose own background is an image is left alone. Inverting a photograph or a hero
-            // banner is the single most common way this filter makes a page look broken, and a page built around
-            // a full-bleed image is usually designed to be seen as it is. Doing nothing is the safer answer.
-            var bgImage = 'none';
-            try { bgImage = getComputedStyle(probe).backgroundImage || 'none'; } catch (_) {}
-            if (!bgImage || bgImage === 'none') {
-              try { bgImage = getComputedStyle(root).backgroundImage || 'none'; } catch (_) {}
-            }
-            if (bgImage && bgImage !== 'none') {
-              if (root.classList.contains('$CLASS')) root.classList.remove('$CLASS');
-              return;
-            }
-            if (luminance < $DARK_LUMINANCE_THRESHOLD) {
-              if (root.classList.contains('$CLASS')) root.classList.remove('$CLASS');
-              return;
-            }
-            if (!root.classList.contains('$CLASS')) root.classList.add('$CLASS');
-          } catch (_) {}
+              var probe = document.body || root;
+              var bg = '';
+              try { bg = getComputedStyle(probe).backgroundColor || ''; } catch (_) {}
+              if (!bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)') {
+                try { bg = getComputedStyle(root).backgroundColor || ''; } catch (_) {}
+              }
+              var luminance = 1.0;
+              var match = /rgba?\(([^)]+)\)/.exec(bg || '');
+              if (match) {
+                var parts = match[1].split(',');
+                var r = parseFloat(parts[0]), g = parseFloat(parts[1]), b = parseFloat(parts[2]);
+                var a = parts.length > 3 ? parseFloat(parts[3]) : 1;
+                if (!isNaN(r) && !isNaN(g) && !isNaN(b) && (isNaN(a) || a > 0.05)) {
+                  luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+                }
+              }
+              // r176: a page whose own background is an image is left alone. Inverting a photograph or a hero
+              // banner is the single most common way this filter makes a page look broken, and a page built around
+              // a full-bleed image is usually designed to be seen as it is. Doing nothing is the safer answer.
+              var bgImage = 'none';
+              try { bgImage = getComputedStyle(probe).backgroundImage || 'none'; } catch (_) {}
+              if (!bgImage || bgImage === 'none') {
+                try { bgImage = getComputedStyle(root).backgroundImage || 'none'; } catch (_) {}
+              }
+              if (bgImage && bgImage !== 'none') {
+                if (root.classList.contains('$CLASS')) root.classList.remove('$CLASS');
+                return;
+              }
+              if (luminance < $DARK_LUMINANCE_THRESHOLD) {
+                if (root.classList.contains('$CLASS')) root.classList.remove('$CLASS');
+                return;
+              }
+              if (!root.classList.contains('$CLASS')) root.classList.add('$CLASS');
+            } catch (_) {}
+          };
+          apply();
+          // r190: measure again when the page changes. The first measurement happens on page finish, and a page
+          // that paints its content after that — every single-page app, every lazily loaded article — was judged
+          // on an empty body and then never looked at again. One observer per document, debounced, because a
+          // mutation observer on a live page fires hundreds of times while a list renders.
+          if (!window.$OBSERVER_NAME && typeof MutationObserver !== 'undefined') {
+            var pending = null;
+            window.$OBSERVER_NAME = new MutationObserver(function() {
+              if (pending) return;
+              pending = setTimeout(function() { pending = null; apply(); }, 250);
+            });
+            try {
+              window.$OBSERVER_NAME.observe(root, { childList: true, subtree: true });
+            } catch (_) {}
+          }
         })();
     """.trimIndent()
 
@@ -111,6 +131,12 @@ object ForcedDarkPages {
             if (root && root.classList.contains('$CLASS')) root.classList.remove('$CLASS');
             var style = document.getElementById('$STYLE_ID');
             if (style && style.remove) style.remove();
+            // r190: the observer goes with the filter. One left running after dark mode is off would keep
+            // measuring a page nobody asked it to measure, for the life of the document.
+            if (window.$OBSERVER_NAME) {
+              try { window.$OBSERVER_NAME.disconnect(); } catch (_) {}
+              window.$OBSERVER_NAME = null;
+            }
           } catch (_) {}
         })();
     """.trimIndent()

@@ -476,6 +476,24 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            // r189: free-only mode removes providers from the list, and a shorter list with no reason beside it reads
+            // as "the app forgot my providers". The count comes from the same rule the chain uses (r178), so the
+            // sentence cannot disagree with what a request will actually do.
+            run {
+                val skipped = com.multiai.browser.data.settings.CompressionSettings
+                    .freeOnlySkippedCount(currentSettings)
+                if (skipped > 0) {
+                    Text(
+                        text = if (skipped == 1) {
+                            "Free-only mode is on, so 1 configured provider is left out of this list."
+                        } else {
+                            "Free-only mode is on, so $skipped configured providers are left out of this list."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
             run {
                 val context = LocalContext.current
                 val cooldowns = remember {

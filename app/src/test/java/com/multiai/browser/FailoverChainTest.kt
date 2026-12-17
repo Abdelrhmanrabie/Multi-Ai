@@ -123,4 +123,30 @@ class FailoverChainTest {
         assertEquals(gemini.modelName, chain[1].modelName)
         assertEquals(LlmProviderFormat.OPENAI_COMPATIBLE, chain[0].providerFormat)
     }
+
+    @Test
+    fun theWalkIsTheActiveEndpointThenTheProfilesInTheOrderTheyAreListed() {
+        // r188: the doc said "priority order" and there is no priority field, so this pins what the code actually
+        // does: the order the user sees in Settings is the order a request walks.
+        val settings = CompressionSettings(
+            baseUrl = "https://groq.example/v1",
+            apiKey = "k",
+            modelName = "llama",
+            apiProfiles = listOf(
+                profile("second", "https://cerebras.example/v1"),
+                profile("third", "https://mistral.example/v1")
+            )
+        )
+        assertEquals(
+            listOf("https://groq.example/v1", "https://cerebras.example/v1", "https://mistral.example/v1"),
+            CompressionSettings.failoverChain(settings).map { it.baseUrl }
+        )
+    }
+
+    private fun profile(name: String, baseUrl: String) = com.multiai.browser.data.settings.ApiProfile(
+        name = name,
+        baseUrl = baseUrl,
+        apiKey = "k",
+        modelName = "m"
+    )
 }

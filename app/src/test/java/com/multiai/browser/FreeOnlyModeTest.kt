@@ -1,6 +1,7 @@
 package com.multiai.browser
 
 import com.multiai.browser.data.settings.CompressionSettings
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -97,5 +98,30 @@ class FreeOnlyModeTest {
             "a keyless remote endpoint is still skipped",
             CompressionSettings.failoverChain(remote).isEmpty()
         )
+    }
+
+    @Test
+    fun theCountTheScreenShowsIsTheNumberTheChainLeavesOut() {
+        // r189: the Settings sentence says "N providers are left out", and the chain is what a request walks. If the
+        // two ever disagree, the screen is telling the user something the request will not do.
+        val paid = com.multiai.browser.data.settings.ApiProfile(
+            name = "paid",
+            baseUrl = "https://api.openai.com/v1",
+            apiKey = "k",
+            modelName = "gpt"
+        )
+        val alsoPaid = paid.copy(id = "p2", name = "also paid", baseUrl = "https://api.anthropic.com/v1")
+        val free = paid.copy(id = "p3", name = "free", baseUrl = "http://127.0.0.1:11434/v1", apiKey = "")
+        val settings = CompressionSettings(
+            baseUrl = "https://api.openai.com/v1",
+            apiKey = "k",
+            modelName = "gpt",
+            freeOnlyMode = true,
+            apiProfiles = listOf(alsoPaid, free)
+        )
+        val chain = CompressionSettings.failoverChain(settings)
+        assertEquals("only the on-device one survives", 1, chain.size)
+        assertTrue(chain.single().baseUrl.contains("127.0.0.1"))
+        assertEquals("and the screen counts the other two", 2, CompressionSettings.freeOnlySkippedCount(settings))
     }
 }

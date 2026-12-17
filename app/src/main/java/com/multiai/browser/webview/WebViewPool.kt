@@ -153,7 +153,7 @@ class WebViewPool(
 
     /** Dark mode for this URL: the setting, minus the sites the user excluded. */
     private fun darkModeEnabledFor(url: String?): Boolean =
-        darkModeEnabled && darkSiteOverrides?.isExcluded(url) != true
+        DarkModeDecision.forUrl(darkModeEnabled, darkSiteOverrides, url)
     private var googleUaSpoofEnabled: Boolean = true
 
     init {
@@ -538,12 +538,13 @@ class WebViewPool(
     }
 
     fun syncDarkModeSettings() {
-        val enabled = darkModeEnabled
-        val themeScript = buildDarkModeInjectionScript(enabled)
         instances.values.forEach { webView ->
             webView.post {
-                applyDarkModeSettings(webView, enabled)
-                webView.evaluateJavascript(themeScript, null)
+                // r187: per page, not one decision for every WebView. This runs on every onResume, so applying the
+                // global flag here re-darkened a site the user had excluded, every time they came back to the app.
+                val forThisPage = darkModeEnabledFor(webView.url)
+                applyDarkModeSettings(webView, forThisPage)
+                webView.evaluateJavascript(buildDarkModeInjectionScript(forThisPage), null)
             }
         }
     }

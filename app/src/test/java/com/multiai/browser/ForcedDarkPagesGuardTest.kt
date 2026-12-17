@@ -39,4 +39,33 @@ class ForcedDarkPagesGuardTest {
         assertTrue(ForcedDarkPages.stylesheet().contains("invert(1) hue-rotate(180deg)"))
         assertTrue(ForcedDarkPages.teardownScript().contains("classList.remove"))
     }
+
+    @Test
+    fun thePageIsMeasuredAgainWhenItChanges() {
+        // r190: the first measurement happens on page finish. A page that paints its content after that — every SPA,
+        // every lazily loaded article — was judged on an empty body and never looked at again.
+        val script = ForcedDarkPages.applyScript()
+        assertTrue(script.contains("MutationObserver"))
+        assertTrue("the observer must be debounced", script.contains("setTimeout"))
+        assertTrue("one observer per document", script.contains("__multiAiDarkObserver"))
+    }
+
+    @Test
+    fun turningDarkModeOffStopsTheObserver() {
+        // An observer left running after the filter is gone keeps measuring a page nobody asked it to measure.
+        val teardown = ForcedDarkPages.teardownScript()
+        assertTrue(teardown.contains("disconnect()"))
+        assertTrue(teardown.contains("__multiAiDarkObserver"))
+    }
+
+    @Test
+    fun theImageGuardStillRunsBeforeTheLuminanceCheck() {
+        // r176's rule has to survive the restructure: a page with a background image is left alone whatever its
+        // colour, and the check has to come first because the colour of such a page says nothing about its look.
+        val script = ForcedDarkPages.applyScript()
+        val image = script.indexOf("bgImage !== 'none'")
+        val luminance = script.indexOf("luminance <")
+        assertTrue(image > 0 && luminance > 0)
+        assertTrue("the image guard comes first", image < luminance)
+    }
 }
