@@ -44,6 +44,7 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -482,9 +483,17 @@ fun SettingsScreen(
                         java.io.File(context.filesDir, "provider-cooldowns.tsv")
                     )
                 }
-                // Read once when the screen opens: a cooldown changes only when a request fails, and the
-                // screen is not where that happens.
-                val readAt = remember { System.currentTimeMillis() }
+                // r177: the state text is a countdown ("again in about 12 min"), so it has to be recomputed while
+                // the screen is open — read once, it froze at the number it had when the screen opened, and a
+                // provider that had come back stayed red until the user left and returned. A cooldown really
+                // does change only when a request fails, but the *remaining* time changes every second.
+                var now by remember { mutableStateOf(System.currentTimeMillis()) }
+                LaunchedEffect(Unit) {
+                    while (true) {
+                        kotlinx.coroutines.delay(30_000)
+                        now = System.currentTimeMillis()
+                    }
+                }
                 val endpoints = remember(currentSettings) {
                     CompressionSettings.failoverChain(currentSettings)
                 }
@@ -497,7 +506,7 @@ fun SettingsScreen(
                 } else {
                     // r163: numbered in the order the request will actually walk them, so the screen answers
                     // "which one is tried first" and not only "which ones are configured".
-                    cooldowns.statusRows(endpoints, readAt).forEach { row ->
+                    cooldowns.statusRows(endpoints, now).forEach { row ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -514,7 +523,9 @@ fun SettingsScreen(
                                 modifier = Modifier.weight(1f)
                             )
                             Text(
-                                text = row.state ?: "ready",
+                                // r183: a ready provider that answered last says so, because it is first in the
+                                // walk for that reason and the screen used to leave the reason implicit.
+                                text = row.state ?: row.lastGoodLabel(now) ?: "ready",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = if (row.ready) {
                                     MaterialTheme.colorScheme.primary
@@ -522,6 +533,17 @@ fun SettingsScreen(
                                     MaterialTheme.colorScheme.error
                                 }
                             )
+                            // r186: a resting provider can be cleared by hand. A 402 with no Retry-After is kept
+                            // until something replaces it, and the user often knows the quota has reset before
+                            // the app does. Until now the only way out was clearing every provider's record.
+                            if (!row.ready) {
+                                TextButton(onClick = {
+                                    cooldowns.clearFor(row.baseUrl)
+                                    now = System.currentTimeMillis()
+                                }) {
+                                    Text("Try again", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
                         }
                     }
                 }

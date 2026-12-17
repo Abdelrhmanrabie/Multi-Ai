@@ -461,8 +461,15 @@ class CompressionService(
         val chain = providerCooldowns?.order(CompressionSettings.failoverChain(settings))
             ?: CompressionSettings.failoverChain(settings)
         if (chain.isEmpty()) {
+            // r181: name the reason that is not "you have no provider", when there is one.
             throw IllegalStateException(
-                "No usable AI provider is configured. Add a provider in Settings, or turn free-only mode off."
+                when {
+                    CompressionSettings.hasUnfinishedPlaceholder(settings) ->
+                        "Your provider's base URL still has a {placeholder} in it. Fill it in (Cloudflare needs " +
+                            "your account id), or add another provider in Settings."
+                    else ->
+                        "No usable AI provider is configured. Add a provider in Settings, or turn free-only mode off."
+                }
             )
         }
         val tried = mutableListOf<String>()
@@ -528,7 +535,8 @@ class CompressionService(
                     soonestLabel = soonest?.first,
                     soonestRecoveryEpochMs = soonest?.second,
                     nowEpochMs = now,
-                    downLabels = down
+                    downLabels = down,
+                    freeOnlySkipped = CompressionSettings.freeOnlySkippedCount(settings)
                 ),
                 lastFailure
             )

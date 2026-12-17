@@ -111,4 +111,40 @@ class ProviderExhaustionTest {
         assertEquals(null, found)
     }
 
+    @Test
+    fun freeOnlyModeSaysWhatItSkipped() {
+        val message = ProviderExhaustion.message(
+            tried = listOf("Groq Free API"),
+            soonestLabel = null,
+            soonestRecoveryEpochMs = null,
+            nowEpochMs = now,
+            freeOnlySkipped = 2
+        )
+        assertTrue(message.contains("skipped 2 paid providers"))
+        assertTrue(message.contains("turn it off in Settings"))
+    }
+
+    @Test
+    fun oneSkippedProviderReadsAsOne() {
+        val message = ProviderExhaustion.message(
+            tried = listOf("Groq Free API"),
+            soonestLabel = null,
+            soonestRecoveryEpochMs = null,
+            nowEpochMs = now,
+            freeOnlySkipped = 1
+        )
+        assertTrue(message.contains("skipped 1 paid provider;"))
+    }
+
+    @Test
+    fun withoutFreeOnlyModeNothingIsClaimedAboutIt() {
+        val message = ProviderExhaustion.message(
+            tried = listOf("Groq Free API"),
+            soonestLabel = null,
+            soonestRecoveryEpochMs = null,
+            nowEpochMs = now
+        )
+        assertFalse(message.contains("Free-only"))
+    }
+
 }

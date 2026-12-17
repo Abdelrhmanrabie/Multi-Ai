@@ -24,7 +24,13 @@ object ProviderExhaustion {
          * outage means trying again in a moment is worth one shot. Saying "try later" to an outage is wrong in
          * the one direction that costs the user time.
          */
-        downLabels: List<String> = emptyList()
+        downLabels: List<String> = emptyList(),
+        /**
+         * r178: how many providers free-only mode refused to try at all. Without this the message says "every
+         * configured AI provider refused" while a paid provider the user owns was never asked — the one case
+         * where the fix is a single switch, and the message did not name it.
+         */
+        freeOnlySkipped: Int = 0
     ): String {
         val base = "Every configured AI provider refused: " + tried.joinToString(", ") + "."
         val recovery = when {
@@ -40,7 +46,12 @@ object ProviderExhaustion {
             if (recovery != null) "Or add another provider in Settings."
             else "None of them said when it will be free again. Add another provider in Settings, or try later."
         }
-        return listOfNotNull(base, recovery, outage, advice).joinToString(" ")
+        val skipped = when {
+            freeOnlySkipped <= 0 -> null
+            freeOnlySkipped == 1 -> "Free-only mode also skipped 1 paid provider; turn it off in Settings to try it."
+            else -> "Free-only mode also skipped $freeOnlySkipped paid providers; turn it off in Settings to try them."
+        }
+        return listOfNotNull(base, recovery, outage, skipped, advice).joinToString(" ")
     }
 
     /**

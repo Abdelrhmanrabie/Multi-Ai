@@ -1,3 +1,286 @@
+## r186 — a resting provider can be cleared by hand — 2026-12-17
+
+**State:** the provider status list has a "Try again" button on every row that is resting. It forgets that one
+provider's refusal and the row goes back to ready; every other provider's record is untouched.
+
+**Why:** a 402 with no `Retry-After` is kept until something replaces it — the honest reading of "the quota is
+finished", decided in r159 — but the user routinely knows more than the status does: a free tier that resets at a
+fixed hour, a key that was topped up, a 429 that was about the last minute rather than this one. The only way to
+clear a record was `clear()`, which forgets every provider, so fixing one stale row meant throwing away what the app
+had learned about the others. On a free tier that is the whole point of the file.
+
+**Did:**
+
+- `ProviderCooldowns.clearFor(baseUrl)` — normalizes the URL like every other entry point, removes just that
+  record, and returns whether anything changed so a no-op is not reported as a change.
+- `SettingsScreen` — a `TextButton("Try again")` on a row that is not ready, which clears the record and bumps the
+  clock the status text is computed from, so the row updates without leaving the screen.
+- `ProviderCooldownsTest` — two cases: clearing A leaves B's 402 in place and both rows read correctly, and clearing
+  something that was never resting is a false no-op rather than an error.
+
+**Decided:** one row at a time, not a "clear all" button. A user who is looking at a list has already picked the
+provider they believe in, and a clear-all would be a bigger action next to a smaller one with no label to tell them
+apart.
+
+**Not done:** the button is compile-verified only — no device here, so nobody has tapped it. It clears the refusal;
+it does not send a test request to prove the provider is back, because a request costs quota, which is the thing the
+user is trying to protect.
+
+**Verified:** `ProviderCooldownsTest` 27/0 including both new cases, `compileDebugKotlin` succeeded.
+
+## r185 — free-only mode counts the machine behind the emulator as on-device — 2026-12-17
+
+**State:** `10.0.2.2` and the whole `127.0.0.0/8` range are on-device hosts. Free-only mode allows a request to them,
+and the failover chain keeps one even with no key. Both questions are answered by one function now instead of two
+copies of a host list.
+
+**Why:** the on-device rule was written out twice — once inside `freeOnlyRefusal`, once inside `failoverChain` — and
+a host added to one would have been silently missing from the other. The list was also incomplete in the way that
+matters most for this app: `10.0.2.2` is how an emulator reaches a server on the developer's own machine, so an
+Ollama or LM Studio listening there costs nothing, and free-only mode was refusing it as "not a free provider" —
+blocking the exact setup the mode exists for. `127.0.0.1` was allowed but the rest of loopback was not.
+
+**Did:**
+
+- `CompressionSettings.isOnDeviceHost(host)` — localhost, `::1`, `10.0.2.2`, any `127.*`, `.local`, `.localhost`.
+- `CompressionSettings.hostOf(baseUrl)` — the parse that both callers were doing by hand.
+- `freeOnlyRefusal` and `failoverChain` both call them; neither keeps its own list.
+- `FreeOnlyModeTest` — two cases: an emulator-host and a loopback address are allowed while a paid host is still
+  refused, and the chain keeps a keyless on-device endpoint while still dropping a keyless remote one.
+
+**Decided:** a LAN address (`192.168.*`) is deliberately *not* on-device. A machine on the same network may well be
+free to reach, but the mode is a promise about money and this build cannot know what that machine is. The refusal
+names the host, so the user can see what was stopped.
+
+**Not done:** no UI change — the refusal message and the Settings toggle already exist. The chain test asserts on the
+endpoint list, not on a real request.
+
+**Verified:** `FreeOnlyModeTest` 9/0, `FailoverChainTest` 7/0, `compileDebugKotlin` succeeded.
+
+## r184 — "answered last" says how long ago — 2026-12-17
+
+**State:** the status list now reads `answered last · 4 min ago` instead of a bare `answered last`, and the time is
+persisted beside the provider in the `.lastgood` sidecar.
+
+**Why:** r183 said which provider answered last, and nothing about when. A success from three weeks ago and a
+success from a minute ago rendered identically, and on a free tier those mean opposite things: the old one says the
+quota has probably reset since and the provider is worth trying, the new one says nothing has changed. A label that
+cannot tell those apart is a label a user learns to ignore.
+
+**Did:**
+
+- `recordSuccess(baseUrl, atEpochMs = System.currentTimeMillis())` — stores the time with the key; every existing
+  caller keeps working through the default.
+- The sidecar is now `key<TAB>timestamp`. A file written by r182 holds only the key and still reads correctly: the
+  provider is known and the time is null, which renders as `answered last`.
+- `lastGoodAtEpochMs()` plus a single `ensureLastGoodRead()`, so the key and the time always come from one read.
+  Before this, `lastGoodKey()` re-read the file on every call while the key was null — a small file read on the
+  status path, and a second read that could disagree with the first.
+- `StatusRow.lastGoodAtEpochMs` and `lastGoodLabel(now)` — `just now` under a minute, `N min ago` under an hour,
+  `N h ago` beyond. The label lives on the row so the screen does no arithmetic.
+- `ProviderCooldownsTest` — three cases: the time is stored and labelled, an r182-format sidecar still names the
+  provider with no time, and the label's three bands plus "not this provider → no label".
+
+**Decided:** the time is a tab-separated second field in the same sidecar rather than a second file. One record
+with two facts beats two files that can disagree about which provider they describe.
+
+**Not done:** nothing expires the record. A provider that answered a week ago is still marked and still first in the
+walk; that is deliberate (r182), but the label is now the thing that makes it visible. The Settings row is
+compile-verified only — no device here.
+
+**Verified:** `ProviderCooldownsTest` 25/0 including the three new cases, `compileDebugKotlin` succeeded.
+
+## r183 — the status list says which provider answered last — 2026-12-17
+
+**State:** the provider status list in Settings marks the provider that answered the last request. A ready provider
+that is first in the walk because it worked reads `ready · answered last` instead of a bare `ready`.
+
+**Why:** r182 made the last good provider first in the walk, and r163 had already numbered the list in walk order —
+so the top row was the one that worked and nothing on the screen said why. To the person reading it the order looked
+arbitrary, and an order nobody can explain is an order nobody trusts. The same screen exists to answer "which one
+will be tried first"; the reason belongs beside the fact.
+
+**Did:**
+
+- `ProviderCooldowns.StatusRow` — new `lastGood` field, defaulting to false so existing callers are unaffected.
+- `statusRows` — reads `lastGoodKey()` once and marks the matching row, so the order and the marker come from the
+  same answer instead of two reads that could disagree.
+- `SettingsScreen` — the state column says `ready · answered last` for that row; a resting row keeps its reason.
+- `ProviderCooldownsTest` — two cases: the row that answered last is marked and moves first, and a provider that
+  answered and was then refused keeps the marker while showing it is resting (the cooldown is the newer fact).
+
+**Decided:** the marker is a suffix on the existing state text rather than a second column. The row already carries
+position, label and state; a fourth element would squeeze the label on a phone for one word.
+
+**Not done:** the Settings row rendering is verified by compile only — no device here, so nobody has looked at it.
+The marker says who answered last, not how long ago; a timestamp would need a second write path on every request.
+
+**Verified:** `ProviderCooldownsTest` 22/0 including both new cases, `compileDebugKotlin` succeeded.
+
+## r182 — the provider that worked is tried first next time — 2026-12-17
+
+**State:** the chain now starts with the provider that answered the last request, among the ones that are not
+resting. The choice is persisted beside the cooldown file, so it survives the process being killed.
+
+**Why:** `order` already demoted a provider that refused, but the walk still started at the top of the configuration
+every time. A user whose second provider is the one that works paid for the first one's refusal on every request —
+on a free tier that is a wasted round trip at best, and a quota spent learning something the app already knew at
+worst. This is the same idea as the cooldown demotion, applied to the other half of what a request teaches.
+
+**Did:**
+
+- `ProviderCooldowns.recordSuccess` — also records the provider as the last good one, in a `.lastgood` sidecar file
+  next to the cooldown list.
+- `lastGoodKey()` — cached, read from the sidecar on first use; null when nothing has succeeded yet.
+- `order` — promotes the last good provider to the front of the ready group. A resting provider is never promoted,
+  however recently it worked: the cooldown is the newer fact.
+- `ProviderCooldownsTest` — three cases: last good goes first, a resting last-good stays behind, and the choice
+  survives a fresh instance reading the same file.
+
+**Decided:** a sidecar file rather than a new line in the cooldown file. The cooldown file's parser treats every
+line as a cooldown, so a sentinel entry would have to be special-cased in `read`, `write` and `snapshot` — three
+places to get wrong for one string.
+
+**Not done:** no device, so the reordering is verified at the store and not observed in a real request. The last good
+provider is not shown anywhere in Settings; the list would read more truthfully if it said "last answered here".
+
+**Verified:** `ProviderCooldownsTest` 11/0.
+
+## r181 — an unfinished template is named as the reason, not "no provider" — 2026-12-17
+
+**State:** when the failover chain comes out empty because a configured base URL still carries a `{placeholder}`,
+the error now says that, and says what to fill in. The generic "no usable provider" message is kept for the cases
+where it is actually true.
+
+**Why:** r180 made `failoverChain` skip unfinished templates, which is right — but it left the user whose *only*
+provider is an unfilled Cloudflare preset reading "No usable AI provider is configured. Add a provider in Settings".
+They have a provider. What they need is one value pasted into it, and the message pointed them at adding a second
+one instead.
+
+**Did:**
+
+- `CompressionSettings.hasUnfinishedPlaceholder(settings)` — true when the active base URL or any enabled profile
+  still contains `{` or `}`.
+- `CompressionService` — the empty-chain exception picks between the placeholder message and the existing one.
+- `ProviderPresetsTest` — a case for both directions of the check.
+
+**Decided:** keep both messages rather than fold them into one. "Add a provider" and "finish the one you have" are
+different actions, and a message that says both would leave the user to work out which applies.
+
+**Not done:** the message names Cloudflare as the example because it is the only template today; a second template
+would want the provider's own label instead of a hard-coded name. No device, so this is verified at the message and
+the predicate, not on screen.
+
+**Verified:** `ProviderPresetsTest` 9/0.
+
+## r180 — Cloudflare Workers AI, as a template that cannot be sent half-finished — 2026-12-17
+
+**State:** Cloudflare Workers AI is in the picker, marked free tier. Its endpoint embeds the account id, so the
+preset ships with `{account_id}` in the base URL and the user pastes their id over it. Until they do, the chain skips
+it: `failoverChain` now refuses any base URL that still contains `{` or `}`.
+
+**Why:** it is the last name on his free-tier list, and the only one this app could not simply add — Cloudflare's
+OpenAI-compatible path is per-account. Two ways to get it wrong were available: leave it out (a missing provider), or
+ship the placeholder as a live endpoint (a request to a host that cannot exist, which reads as a provider outage
+rather than a setting the user has not finished). The template plus the guard is the third option.
+
+**Did:**
+
+- `CompressionSettings.PRESETS` — a `cloudflare-ai` preset: `https://api.cloudflare.com/client/v4/accounts/
+  {account_id}/ai/v1`, `@cf/meta/llama-3.1-8b-instruct`, free tier, dashboard URL for the token.
+- `failoverChain.offer` — an endpoint whose base URL still carries a placeholder is skipped, exactly like a keyless
+  remote endpoint.
+- `ProviderPresetsTest` — the free set updated, plus a test that the unfinished placeholder is not offered and the
+  same settings with an account id filled in are.
+
+**Decided:** skip rather than rewrite. The app cannot know the account id, and a preset that guessed one would be
+worse than one that waits.
+
+**Not done:** there is no dedicated account-id field; the user edits the base URL. A field would be nicer and is the
+obvious follow-up. No key here, so nothing is verified against Cloudflare's API.
+
+**Verified:** `ProviderPresetsTest` 8/0.
+
+## r179 — four more free tiers, taken from the reference's own catalog — 2026-12-17
+
+**State:** the provider picker offers Nebius AI Studio, Hugging Face Inference, Scaleway Generative APIs and
+Hyperbolic, all marked free tier, all OpenAI-compatible, all placed in the free block ahead of the paid ones. That is
+four more providers a user can start on without paying, which is the direction he set.
+
+**Why:** his first instruction on this project was "free tier first, the largest practical number". The list had
+Gemini, Groq, Cerebras, OpenRouter, Mistral, GitHub Models, SambaNova, GLM, Qwen, Together's free models and the two
+local runtimes; these four were the obvious next names and were missing.
+
+**Did:**
+
+- `CompressionSettings.PRESETS` — four new `CompressionProviderPreset`s, each with the base URL taken from
+  OmniRoute's provider registry (`open-sse/config/providers/registry/<provider>`) with the `/chat/completions`
+  suffix this build appends removed, a model id from the same registry, and a console URL for the key.
+- `ProviderPresetsTest` — the expected free-tier set updated. That test pins the exact set on purpose: adding a
+  provider should be a deliberate edit with a test change, not something that slips in.
+
+**Decided:** use the console root for `keyUrl` rather than a guessed deep link. A wrong deep link is a dead end that
+looks authoritative; a console root is one click from the right page.
+
+**Not done:** no key for any of them here, so the four are verified as data (URL shape, model id, free flag) and not
+by a live call — the same standing limit as every keyed provider in this project. Cloudflare Workers AI, the other
+name on his free list, is not added: its endpoint embeds an account id this app has no field for yet.
+
+**Verified:** `ProviderPresetsTest` 7/0.
+
+## r178 — "every provider refused" is a lie in free-only mode — 2026-12-17
+
+**State:** when every provider fails, the message now also says how many providers free-only mode kept out of the
+chain, and names the switch that would try them.
+
+**Why:** `failoverChain` silently drops providers that free-only mode refuses, which is right for the request and
+wrong for the sentence the user reads afterwards. "Every configured AI provider refused" is false when a paid
+provider the user has a key for was never asked — and it is the one failure where the fix is a single toggle the
+message did not mention.
+
+**Did:**
+
+- `CompressionSettings.freeOnlySkippedCount(settings)` — counts the active endpoint and the enabled profiles that
+  `freeOnlyRefusal` rejects, and returns 0 when free-only mode is off.
+- `ProviderExhaustion.message(..., freeOnlySkipped)` — one sentence, singular or plural, between the recovery line
+  and the advice; nothing is said when the count is 0.
+- `ProviderExhaustionTest` — three cases: two skipped read as plural, one reads as singular, and no claim is made
+  when free-only mode is off.
+
+**Decided:** count the candidates rather than compare chain lengths. The chain also dedupes and drops keyless
+endpoints, so a length comparison would blame free-only mode for skips it did not cause.
+
+**Not done:** the message names the mode but not which providers it skipped — a list would be longer than the
+sentence it sits in, and Settings already shows the list. No device.
+
+**Verified:** `ProviderExhaustionTest` 11/0.
+
+## r177 — the cooldown countdown counts — 2026-12-17
+
+**State:** the provider list in Settings recomputes its state text every 30 seconds while it is on screen. A
+provider that was resting flips back to "ready" when its time is up, and "again in about 12 min" counts down
+instead of freezing at the number it had when the screen opened.
+
+**Why:** the state text is a countdown, and the screen captured `System.currentTimeMillis()` once, on first
+composition, with a comment claiming a cooldown changes only when a request fails. That is true of the record and
+false of the text: the remaining time changes every second, so the number the user read was a snapshot, and a
+provider whose cooldown had already ended stayed red until the screen was closed and reopened. A status screen that
+lies about "ready" is worse than no status screen, because the user decides which provider to use from it.
+
+**Did:**
+
+- `SettingsScreen` — `readAt` (remembered once) replaced by a `now` state that a `LaunchedEffect` refreshes every
+  30 seconds; `statusRows(endpoints, now)` uses it, so ordering, the numbered position and the state text all
+  follow the clock.
+
+**Decided:** 30 seconds, not a per-second tick. The text is rounded to whole minutes, so a faster tick would repaint
+without ever changing a character. The loop runs only while the section is composed, so leaving the screen stops it.
+
+**Not done:** no device, so this is verified as a compile and by reading the composition, not by watching a
+countdown on screen. The `order()` reshuffle that happens when a cooldown expires is likewise unobserved.
+
+**Verified:** `:app:compileDebugKotlin` succeeded.
+
 ## r176 — a page built around a background image is left alone — 2026-12-17
 
 **State:** the dark filter now checks the computed `background-image` of the page root and body before it darkens

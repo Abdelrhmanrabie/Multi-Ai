@@ -30,6 +30,21 @@ class ProviderCooldowns(private val file: File? = null) {
 
     private val lock = Any()
 
+    /** The last provider that answered, normalized. Cached; read from the sidecar file on first use. */
+    private var lastGood: String? = null
+
+    /**
+     * r184: when that answer happened, or null when the file predates this round.
+     *
+     * Without it the screen said "answered last" for a success from three weeks ago, which reads as a provider
+     * that is working now. On a free tier the difference matters: a success from yesterday says the quota has
+     * probably reset since, and a success from a minute ago says do not touch anything.
+     */
+    private var lastGoodAt: Long? = null
+
+    /** Whether the sidecar has been read yet: null key is a real answer ("nothing has succeeded"), not "unread". */
+    private var lastGoodRead = false
+
     fun record(baseUrl: String, status: Int, retryAfterMs: Long?, atEpochMs: Long = System.currentTimeMillis()) {
         val key = normalize(baseUrl)
         if (key.isBlank()) return
@@ -49,13 +64,67 @@ class ProviderCooldowns(private val file: File? = null) {
      * ever, even after the same provider had answered a request. The record has two sources of truth and only one
      * of them was being written.
      */
-    fun recordSuccess(baseUrl: String) {
+    fun recordSuccess(baseUrl: String, atEpochMs: Long = System.currentTimeMillis()) {
         val key = normalize(baseUrl)
         if (key.isBlank()) return
         synchronized(lock) {
             val current = read()
             val remaining = current.filterNot { it.baseUrl == key }
             if (remaining.size != current.size) write(remaining)
+            // r182: remember who answered, so the next request starts there. r184: and when, so the status screen
+            // can say how fresh that is.
+            lastGoodRead = true
+            lastGood = key
+            lastGoodAt = atEpochMs
+            persistLastGood()
+        }
+    }
+
+    /**
+     * r182: the provider that answered the last request, if any.
+     *
+     * `order` already demotes a provider that refused; without this the walk still started at the top of the
+     * configuration every time, so a user whose second provider is the one that works paid for the first one's
+     * refusal on every single request. On a free tier that refusal is a wasted round trip at best and a quota
+     * spent learning nothing at worst.
+     */
+    fun lastGoodKey(): String? = synchronized(lock) {
+        ensureLastGoodRead()
+        lastGood
+    }
+
+    /** r184: when the provider in [lastGoodKey] answered, when the record says. */
+    fun lastGoodAtEpochMs(): Long? = synchronized(lock) {
+        ensureLastGoodRead()
+        lastGoodAt
+    }
+
+    private fun ensureLastGoodRead() {
+        if (lastGoodRead) return
+        lastGoodRead = true
+        val record = readLastGood() ?: return
+        lastGood = record.first
+        lastGoodAt = record.second
+    }
+
+    private fun lastGoodFile(): File? = file?.let { File(it.parentFile, it.name + ".lastgood") }
+
+    /** The sidecar as (key, when). A file written before r184 holds only the key, so the time comes back null. */
+    private fun readLastGood(): Pair<String, Long?>? {
+        val target = lastGoodFile() ?: return null
+        val text = runCatching {
+            target.takeIf { it.exists() }?.readText()?.trim()?.ifBlank { null }
+        }.getOrNull() ?: return null
+        val fields = text.split('\t')
+        val key = fields.firstOrNull()?.trim()?.ifBlank { null } ?: return null
+        return key to fields.getOrNull(1)?.trim()?.toLongOrNull()
+    }
+
+    private fun persistLastGood() {
+        val target = lastGoodFile() ?: return
+        runCatching {
+            target.parentFile?.mkdirs()
+            target.writeText(listOfNotNull(lastGood, lastGoodAt?.toString()).joinToString("\t"))
         }
     }
 
@@ -82,6 +151,28 @@ class ProviderCooldowns(private val file: File? = null) {
         synchronized(lock) { write(emptyList()) }
     }
 
+    /**
+     * r186: forget one provider's refusal, because the user says it is back.
+     *
+     * A 402 with no `Retry-After` is kept until something replaces it (r159), which is the honest reading of "the
+     * quota is finished" — but the user often knows more than the status does: a free tier that resets at a fixed
+     * hour, a key that was just topped up, a rate limit that was about the last minute and not this one. Until now
+     * the only way to clear a record was to delete every provider's, which throws away knowledge to fix one row.
+     *
+     * Returns whether anything was removed, so the caller can tell a no-op from a change.
+     */
+    fun clearFor(baseUrl: String): Boolean {
+        val key = normalize(baseUrl)
+        if (key.isBlank()) return false
+        synchronized(lock) {
+            val current = read()
+            val remaining = current.filterNot { it.baseUrl == key }
+            if (remaining.size == current.size) return false
+            write(remaining)
+            return true
+        }
+    }
+
     /** What to show a person: nothing when the provider is fine, otherwise what happened and until when. */
     fun describe(cooldown: Cooldown?, nowEpochMs: Long = System.currentTimeMillis()): String? {
         if (cooldown == null) return null
@@ -101,9 +192,35 @@ class ProviderCooldowns(private val file: File? = null) {
         val position: Int,
         val label: String,
         val baseUrl: String,
-        val state: String?
+        val state: String?,
+        /**
+         * r183: this is the provider that answered the last request, which is why it is first in the walk.
+         *
+         * The list has been numbered in walk order since r163 and reordered by r182's sticky success, so the top
+         * row was the one that worked without the screen ever saying so — the order looked arbitrary. A reason
+         * beside the fact is the difference between "why is this one first" and knowing.
+         */
+        val lastGood: Boolean = false,
+        /** r184: when that success happened, when the record says. Null on an older sidecar. */
+        val lastGoodAtEpochMs: Long? = null
     ) {
         val ready: Boolean get() = state == null
+
+        /**
+         * r184: what the state column says for a provider that answered last, with how long ago.
+         *
+         * Null when this is not that provider, so the caller falls back to its own "ready".
+         */
+        fun lastGoodLabel(nowEpochMs: Long): String? {
+            if (!lastGood) return null
+            val at = lastGoodAtEpochMs ?: return "answered last"
+            val minutes = ((nowEpochMs - at) / 60_000L).coerceAtLeast(0L)
+            return when {
+                minutes < 1 -> "answered last · just now"
+                minutes < 60 -> "answered last · $minutes min ago"
+                else -> "answered last · ${minutes / 60} h ago"
+            }
+        }
     }
 
     /**
@@ -114,15 +231,22 @@ class ProviderCooldowns(private val file: File? = null) {
      * showed the providers in configuration order with no numbers — so a user could not see which one would be
      * tried first, which is the question the screen exists to answer.
      */
-    fun statusRows(chain: List<ProviderEndpoint>, nowEpochMs: Long = System.currentTimeMillis()): List<StatusRow> =
-        order(chain, nowEpochMs).mapIndexed { index, endpoint ->
+    fun statusRows(chain: List<ProviderEndpoint>, nowEpochMs: Long = System.currentTimeMillis()): List<StatusRow> {
+        // Read once, not once per row: the walk order and the marker must come from the same answer, or a row
+        // could be first for one reason and labelled with another.
+        val good = lastGoodKey()
+        val goodAt = lastGoodAtEpochMs()
+        return order(chain, nowEpochMs).mapIndexed { index, endpoint ->
             StatusRow(
                 position = index + 1,
                 label = endpoint.label,
                 baseUrl = endpoint.baseUrl,
-                state = describe(stateOf(endpoint.baseUrl, nowEpochMs), nowEpochMs)
+                state = describe(stateOf(endpoint.baseUrl, nowEpochMs), nowEpochMs),
+                lastGood = good != null && normalize(endpoint.baseUrl) == good,
+                lastGoodAtEpochMs = goodAt
             )
         }
+    }
 
     /**
      * The chain with the providers that are resting moved to the end.
@@ -138,9 +262,19 @@ class ProviderCooldowns(private val file: File? = null) {
     fun order(chain: List<ProviderEndpoint>, nowEpochMs: Long = System.currentTimeMillis()): List<ProviderEndpoint> {
         if (chain.size < 2) return chain
         val resting = snapshot(nowEpochMs).map { it.baseUrl }.toSet()
-        if (resting.isEmpty()) return chain
-        val (ready, later) = chain.partition { normalize(it.baseUrl) !in resting }
-        return ready + later
+        val (ready, later) = if (resting.isEmpty()) {
+            chain to emptyList<ProviderEndpoint>()
+        } else {
+            chain.partition { normalize(it.baseUrl) !in resting }
+        }
+        // r182: the provider that answered last goes first among the ready ones. A resting provider is never
+        // promoted, however recently it worked: the cooldown is the newer fact.
+        val good = lastGoodKey()
+        val promoted = if (good == null) ready else {
+            val hit = ready.firstOrNull { normalize(it.baseUrl) == good }
+            if (hit == null) ready else listOf(hit) + ready.filterNot { it === hit }
+        }
+        return promoted + later
     }
 
     private fun normalize(baseUrl: String) = baseUrl.trim().trimEnd('/')

@@ -199,4 +199,144 @@ class ProviderCooldownsTest {
         assertEquals(listOf("a", "b"), rows.map { it.label })
         assertTrue(rows.all { it.ready })
     }
+    @Test
+    fun theProviderThatAnsweredLastIsTriedFirst() {
+        val store = ProviderCooldowns()
+        val chain = listOf(
+            endpoint("A", "https://a.example/v1"),
+            endpoint("B", "https://b.example/v1"),
+            endpoint("C", "https://c.example/v1")
+        )
+        assertEquals(listOf("A", "B", "C"), store.order(chain).map { it.label })
+
+        store.recordSuccess("https://b.example/v1")
+        assertEquals("B", store.order(chain).first().label)
+    }
+
+    @Test
+    fun aRestingProviderIsNeverPromotedHoweverRecentlyItWorked() {
+        val store = ProviderCooldowns()
+        val chain = listOf(
+            endpoint("A", "https://a.example/v1"),
+            endpoint("B", "https://b.example/v1")
+        )
+        store.recordSuccess("https://b.example/v1")
+        store.record("https://b.example/v1", 429, 60_000L)
+        val ordered = store.order(chain, nowEpochMs = System.currentTimeMillis()).map { it.label }
+        assertEquals(listOf("A", "B"), ordered)
+    }
+
+    @Test
+    fun theLastGoodProviderSurvivesTheProcessWhenThereIsAFile() {
+        val dir = java.nio.file.Files.createTempDirectory("cooldowns").toFile()
+        try {
+            val file = java.io.File(dir, "provider-cooldowns.tsv")
+            ProviderCooldowns(file).recordSuccess("https://b.example/v1")
+
+            val fresh = ProviderCooldowns(file)
+            assertEquals("https://b.example/v1", fresh.lastGoodKey())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+
+    @Test
+    fun theRowThatAnsweredLastSaysSo() {
+        // r183: r182 made the last good provider first in the walk, and the list showed it first with no reason.
+        val store = ProviderCooldowns()
+        val chain = listOf(
+            endpoint("A", "https://a.example/v1"),
+            endpoint("B", "https://b.example/v1")
+        )
+        assertTrue("nothing has succeeded yet", store.statusRows(chain).none { it.lastGood })
+
+        store.recordSuccess("https://b.example/v1")
+        val rows = store.statusRows(chain)
+        assertEquals(listOf("B", "A"), rows.map { it.label })
+        assertEquals(listOf(true, false), rows.map { it.lastGood })
+    }
+
+    @Test
+    fun aRestingProviderIsNeverMarkedAsTheOneThatAnsweredLast() {
+        // The cooldown is the newer fact: B answered, then B was refused, so B is resting and out of the walk's
+        // front — the marker must not claim it is the first choice.
+        val store = ProviderCooldowns()
+        val chain = listOf(
+            endpoint("A", "https://a.example/v1"),
+            endpoint("B", "https://b.example/v1")
+        )
+        store.recordSuccess("https://b.example/v1")
+        store.record("https://b.example/v1", 429, retryAfterMs = 600_000L, atEpochMs = 1_000_000L)
+        val rows = store.statusRows(chain, nowEpochMs = 1_000_000L)
+        assertEquals(listOf("A", "B"), rows.map { it.label })
+        assertTrue("B is still the last one that answered", rows[1].lastGood)
+        assertTrue("but it is resting", !rows[1].ready)
+    }
+
+    @Test
+    fun theSuccessIsRememberedWithItsTime() {
+        // r184: "answered last" with no time reads as "working now", which a success from last week is not.
+        val store = ProviderCooldowns()
+        store.recordSuccess("https://b.example/v1", atEpochMs = 1_000_000L)
+        assertEquals(1_000_000L, store.lastGoodAtEpochMs())
+        val row = store.statusRows(
+            listOf(endpoint("B", "https://b.example/v1")),
+            nowEpochMs = 1_000_000L + 4 * 60_000L
+        ).single()
+        assertEquals("answered last · 4 min ago", row.lastGoodLabel(1_000_000L + 4 * 60_000L))
+    }
+
+    @Test
+    fun aSidecarFromBeforeThisRoundStillSaysWhoAnswered() {
+        // A file written by r182 holds the key and nothing else. It must read as "answered last" without a time,
+        // not as "nothing has succeeded".
+        val dir = Files.createTempDirectory("cooldowns").toFile()
+        val file = File(dir, "cooldowns.tsv")
+        File(dir, "cooldowns.tsv.lastgood").writeText("https://b.example/v1")
+        val store = ProviderCooldowns(file)
+        assertEquals("https://b.example/v1", store.lastGoodKey())
+        assertNull("an old file has no time to give", store.lastGoodAtEpochMs())
+        val row = store.statusRows(listOf(endpoint("B", "https://b.example/v1")), nowEpochMs = 1_000L).single()
+        assertEquals("answered last", row.lastGoodLabel(1_000L))
+    }
+
+    @Test
+    fun theLabelSaysJustNowAndThenHours() {
+        val now = 10_000_000L
+        val fresh = ProviderCooldowns.StatusRow(1, "A", "https://a.example/v1", null, lastGood = true, lastGoodAtEpochMs = now - 20_000L)
+        assertEquals("answered last · just now", fresh.lastGoodLabel(now))
+        val hours = ProviderCooldowns.StatusRow(1, "A", "https://a.example/v1", null, lastGood = true, lastGoodAtEpochMs = now - 3 * 60 * 60_000L)
+        assertEquals("answered last · 3 h ago", hours.lastGoodLabel(now))
+        val notIt = ProviderCooldowns.StatusRow(2, "B", "https://b.example/v1", null)
+        assertNull("a provider that did not answer last has no label", notIt.lastGoodLabel(now))
+    }
+
+    @Test
+    fun oneProviderCanBeClearedWithoutForgettingTheRest() {
+        // r186: the only way out of a stale "out of quota" used to be clearing every record, which throws away
+        // what the app learned about the others to fix one row.
+        val store = ProviderCooldowns()
+        val chain = listOf(
+            endpoint("A", "https://a.example/v1"),
+            endpoint("B", "https://b.example/v1")
+        )
+        store.record("https://a.example/v1", 429, retryAfterMs = 600_000L, atEpochMs = 1_000_000L)
+        store.record("https://b.example/v1", 402, retryAfterMs = null, atEpochMs = 1_000_000L)
+
+        assertTrue(store.clearFor("https://a.example/v1/"))
+        assertNull("A is ready again", store.stateOf("https://a.example/v1", nowEpochMs = 1_000_000L))
+        assertEquals("B keeps its record", 402, store.stateOf("https://b.example/v1", nowEpochMs = 1_000_000L)?.status)
+
+        val rows = store.statusRows(chain, nowEpochMs = 1_000_000L)
+        assertTrue(rows.first { it.label == "A" }.ready)
+        assertTrue(!rows.first { it.label == "B" }.ready)
+    }
+
+    @Test
+    fun clearingSomethingThatWasNotRestingChangesNothing() {
+        val store = ProviderCooldowns()
+        assertTrue("nothing to clear is not an error", !store.clearFor("https://nobody.example/v1"))
+        assertTrue(!store.clearFor("   "))
+    }
 }

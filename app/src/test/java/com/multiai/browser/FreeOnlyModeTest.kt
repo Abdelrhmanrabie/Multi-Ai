@@ -68,4 +68,34 @@ class FreeOnlyModeTest {
         assertNull(CompressionSettings.freeOnlyRefusal("", freeOnly = true))
         assertNull(CompressionSettings.freeOnlyRefusal("   ", freeOnly = true))
     }
+
+    @Test
+    fun aModelOnTheDevelopersOwnMachineCountsAsOnDevice() {
+        // r185: 10.0.2.2 is how an emulator reaches the host machine. An Ollama there costs nothing, so free-only
+        // mode must not refuse it — that is the setup the mode exists for.
+        assertNull(CompressionSettings.freeOnlyRefusal("http://10.0.2.2:11434/v1", freeOnly = true))
+        assertNull(CompressionSettings.freeOnlyRefusal("http://127.0.0.5:1234/v1", freeOnly = true))
+        assertNull(CompressionSettings.freeOnlyRefusal("http://localhost:11434/v1", freeOnly = true))
+        assertNotNull(CompressionSettings.freeOnlyRefusal("https://api.openai.com/v1", freeOnly = true))
+    }
+
+    @Test
+    fun theChainKeepsAnOnDeviceEndpointAndStillDropsAKeylessRemoteOne() {
+        // The same rule the refusal asks: one list of on-device hosts, used by both callers.
+        val settings = CompressionSettings(
+            baseUrl = "http://10.0.2.2:11434/v1",
+            modelName = "llama3.2",
+            apiKey = "",
+            freeOnlyMode = true
+        )
+        assertTrue(
+            "an on-device endpoint needs no key",
+            CompressionSettings.failoverChain(settings).any { it.baseUrl.contains("10.0.2.2") }
+        )
+        val remote = settings.copy(baseUrl = "https://api.example.com/v1", apiKey = "")
+        assertTrue(
+            "a keyless remote endpoint is still skipped",
+            CompressionSettings.failoverChain(remote).isEmpty()
+        )
+    }
 }

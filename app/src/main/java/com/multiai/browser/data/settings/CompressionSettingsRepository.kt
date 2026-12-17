@@ -238,6 +238,63 @@ data class CompressionSettings(
                 freeTier = true,
                 keyUrl = "https://cloud.sambanova.ai/apis"
             ),
+            // r179: four more free tiers, taken from OmniRoute's own free-model catalog and provider registry
+            // (nebius, huggingface, scaleway, hyperbolic all appear in freeTierProviders.ts). The base URLs are
+            // the registry's, minus the /chat/completions suffix this build appends itself.
+            CompressionProviderPreset(
+                id = "nebius",
+                label = "Nebius AI Studio (free tier)",
+                summarizationMode = SummarizationMode.EXTERNAL_API,
+                providerFormat = LlmProviderFormat.OPENAI_COMPATIBLE,
+                baseUrl = "https://api.tokenfactory.nebius.com/v1",
+                modelName = "meta-llama/Llama-3.3-70B-Instruct",
+                freeTier = true,
+                keyUrl = "https://studio.nebius.com/"
+            ),
+            CompressionProviderPreset(
+                id = "huggingface",
+                label = "Hugging Face Inference (free tier)",
+                summarizationMode = SummarizationMode.EXTERNAL_API,
+                providerFormat = LlmProviderFormat.OPENAI_COMPATIBLE,
+                baseUrl = "https://router.huggingface.co/v1",
+                modelName = "meta-llama/llama-3.1-8b-instruct",
+                freeTier = true,
+                keyUrl = "https://huggingface.co/settings/tokens"
+            ),
+            CompressionProviderPreset(
+                id = "scaleway",
+                label = "Scaleway Generative APIs (free tier)",
+                summarizationMode = SummarizationMode.EXTERNAL_API,
+                providerFormat = LlmProviderFormat.OPENAI_COMPATIBLE,
+                baseUrl = "https://api.scaleway.ai/v1",
+                modelName = "llama-3.1-8b-instruct",
+                freeTier = true,
+                keyUrl = "https://console.scaleway.com/"
+            ),
+            CompressionProviderPreset(
+                id = "hyperbolic",
+                label = "Hyperbolic (free tier)",
+                summarizationMode = SummarizationMode.EXTERNAL_API,
+                providerFormat = LlmProviderFormat.OPENAI_COMPATIBLE,
+                baseUrl = "https://api.hyperbolic.xyz/v1",
+                modelName = "deepseek-ai/DeepSeek-V3",
+                freeTier = true,
+                keyUrl = "https://app.hyperbolic.xyz/"
+            ),
+            // r180: Cloudflare Workers AI, the last name on his free-tier list. Its endpoint embeds the
+            // account id, which this app has no field for, so the preset ships as a template: the user pastes
+            // their account id over `{account_id}` in the base URL. Until they do, `failoverChain` skips it
+            // rather than sending a request to a host that cannot exist.
+            CompressionProviderPreset(
+                id = "cloudflare-ai",
+                label = "Cloudflare Workers AI (free tier)",
+                summarizationMode = SummarizationMode.EXTERNAL_API,
+                providerFormat = LlmProviderFormat.OPENAI_COMPATIBLE,
+                baseUrl = "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1",
+                modelName = "@cf/meta/llama-3.1-8b-instruct",
+                freeTier = true,
+                keyUrl = "https://dash.cloudflare.com/profile/api-tokens"
+            ),
             CompressionProviderPreset(
                 id = "glm",
                 label = "Z.ai GLM (free tier)",
@@ -399,6 +456,28 @@ data class CompressionSettings(
         /** The presets a user who will not pay can start on. */
         val FREE_PRESETS = PRESETS.filter { it.freeTier }
 
+        /** The host of a base URL, lowercased, or "" when it does not parse. */
+        fun hostOf(baseUrl: String): String =
+            runCatching { java.net.URI(baseUrl.trim().trimEnd('/')).host.orEmpty() }.getOrDefault("").lowercase()
+
+        /**
+         * r185: whether a host is the phone itself rather than somewhere a request could be billed.
+         *
+         * One rule, two callers: free-only mode allows these outright, and the failover chain keeps one even with
+         * no key. They used to be two copies of the same list, which is a bug waiting for the first host added to
+         * only one of them.
+         *
+         * `10.0.2.2` is not decoration: it is how an emulator reaches a server on the developer's own machine, and
+         * an Ollama or LM Studio listening there costs nothing. Refusing it in free-only mode would block the exact
+         * setup the mode exists for. The whole `127.0.0.0/8` range is loopback, not just `.0.1`.
+         */
+        fun isOnDeviceHost(host: String): Boolean {
+            val h = host.trim().lowercase()
+            if (h.isEmpty()) return false
+            return h == "localhost" || h == "::1" || h == "[::1]" || h == "10.0.2.2" ||
+                h.startsWith("127.") || h.endsWith(".local") || h.endsWith(".localhost")
+        }
+
         /**
          * Why a request to [baseUrl] must not be sent while free-only mode is on, or null when it may be.
          *
@@ -413,10 +492,8 @@ data class CompressionSettings(
             val trimmed = baseUrl.trim().trimEnd('/')
             // A blank base URL is the more specific error and is reported before this one is asked.
             if (trimmed.isBlank()) return null
-            val host = runCatching { java.net.URI(trimmed).host.orEmpty() }.getOrDefault("").lowercase()
-            val onDevice = host == "localhost" || host == "127.0.0.1" || host == "::1" ||
-                host == "[::1]" || host.endsWith(".local") || host.endsWith(".localhost")
-            if (onDevice) return null
+            val host = hostOf(trimmed)
+            if (isOnDeviceHost(host)) return null
             val preset = PRESETS.firstOrNull {
                 it.baseUrl.trim().trimEnd('/').equals(trimmed, ignoreCase = true)
             }
@@ -426,6 +503,36 @@ data class CompressionSettings(
                 "Settings, or turn free-only mode off to send this request."
         }
 
+
+        /**
+         * r181: whether a configured endpoint is still an unfinished template — a base URL with `{placeholder}`.
+         *
+         * `failoverChain` skips these (r180), so a user whose only provider is an unfilled Cloudflare template gets
+         * an empty chain. Without this the message they read is "add a provider", when they have one and what it
+         * needs is one value pasted into it.
+         */
+        fun hasUnfinishedPlaceholder(settings: CompressionSettings): Boolean {
+            val urls = buildList {
+                add(settings.baseUrl)
+                settings.apiProfiles.filter { it.enabled }.forEach { add(it.baseUrl) }
+            }
+            return urls.any { url -> url.contains("{") || url.contains("}") }
+        }
+
+        /**
+         * r178: how many configured providers free-only mode keeps out of the chain.
+         *
+         * The chain silently omits them, which is right for the request and wrong for the message the user reads
+         * when everything fails: "every provider refused" is not true if a paid one was never asked.
+         */
+        fun freeOnlySkippedCount(settings: CompressionSettings): Int {
+            if (!settings.freeOnlyMode) return 0
+            val candidates = buildList {
+                add(settings.baseUrl)
+                settings.apiProfiles.filter { it.enabled }.forEach { add(it.baseUrl) }
+            }
+            return candidates.count { freeOnlyRefusal(it, settings.freeOnlyMode) != null }
+        }
 
         /**
          * The endpoints a request may be sent to, in the order they will be tried.
@@ -443,11 +550,15 @@ data class CompressionSettings(
             fun offer(endpoint: ProviderEndpoint) {
                 val base = endpoint.baseUrl.trim()
                 if (base.isBlank()) return
+                // r180: a base URL that still carries a `{placeholder}` was never finished by the user. Sending to
+                // it would be a request to a host that does not exist, so it is skipped exactly like a keyless
+                // remote endpoint — the provider stays configured and starts working the moment the placeholder is
+                // filled in.
+                if (base.contains("{") || base.contains("}")) return
                 if (freeOnlyRefusal(base, settings.freeOnlyMode) != null) return
-                val host = runCatching { java.net.URI(base.trimEnd('/')).host.orEmpty() }.getOrDefault("").lowercase()
-                val local = host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]" ||
-                    host.endsWith(".local") || host.endsWith(".localhost")
-                if (endpoint.apiKey.isBlank() && !local) return
+                // r185: the same rule free-only mode asks, not a second copy of the host list. These two used to
+                // be written out twice, and a host added to one would have been silently missing from the other.
+                if (endpoint.apiKey.isBlank() && !isOnDeviceHost(hostOf(base))) return
                 if (!seen.add(keyOf(base, endpoint.modelName))) return
                 chain += endpoint
             }

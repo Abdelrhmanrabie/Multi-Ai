@@ -45,7 +45,8 @@ class ProviderPresetsTest {
         assertEquals(
             setOf(
                 "gemini-free", "groq", "cerebras", "openrouter", "mistral", "github-models",
-                "sambanova", "glm", "qwen", "together-free", "ollama", "lmstudio"
+                "sambanova", "nebius", "huggingface", "scaleway", "hyperbolic", "cloudflare-ai",
+                "glm", "qwen", "together-free", "ollama", "lmstudio"
             ),
             free
         )
@@ -115,4 +116,41 @@ class ProviderPresetsTest {
         val headings = entries.filterIsInstance<PresetMenuEntry.Heading>().map { it.text }
         assertEquals("no paid heading in free-only mode", 1, headings.size)
     }
+    @Test
+    fun aPresetThatStillCarriesAPlaceholderIsSkippedNotSent() {
+        // r180: Cloudflare's endpoint embeds the account id, so the preset ships as a template. An unreplaced
+        // `{account_id}` must never reach the chain — it is a host that cannot exist, and a request to it would
+        // look like a provider failure rather than a setting the user has not finished.
+        val settings = CompressionSettings(
+            baseUrl = "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1",
+            apiKey = "cf-key",
+            modelName = "@cf/meta/llama-3.1-8b-instruct"
+        )
+        assertTrue(
+            "an unfinished placeholder must not be offered",
+            CompressionSettings.failoverChain(settings).none { it.baseUrl.contains("{") }
+        )
+
+        val finished = settings.copy(
+            baseUrl = "https://api.cloudflare.com/client/v4/accounts/abc123/ai/v1"
+        )
+        assertTrue(
+            "once the account id is filled in the endpoint is used",
+            CompressionSettings.failoverChain(finished).any { it.baseUrl.contains("abc123") }
+        )
+    }
+
+    @Test
+    fun anUnfinishedPlaceholderIsNamedAsTheReasonRatherThanNoProvider() {
+        val settings = CompressionSettings(
+            baseUrl = "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1",
+            apiKey = "cf-key",
+            modelName = "@cf/meta/llama-3.1-8b-instruct"
+        )
+        assertTrue(CompressionSettings.hasUnfinishedPlaceholder(settings))
+
+        val finished = settings.copy(baseUrl = "https://api.cloudflare.com/client/v4/accounts/abc/ai/v1")
+        assertTrue(!CompressionSettings.hasUnfinishedPlaceholder(finished))
+    }
+
 }
