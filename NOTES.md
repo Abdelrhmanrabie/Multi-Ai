@@ -1,3 +1,815 @@
+## r174 — one rule for "the same provider", in a place that is tested — 2026-12-17
+
+**State:** the recovery line's provider match moved out of `CompressionService` into
+`ProviderExhaustion.soonestRecovery(chain, cooldowns)`, with `normalizeBaseUrl` as the single rule for comparing a
+configured URL to a stored cooldown key. Behaviour is unchanged and now pinned by three tests: a trailing slash and
+a different case still match, the earliest recovery wins, a provider outside the chain is ignored, and a cooldown
+with no known end is not a recovery.
+
+**Why:** the matching was inline in a 900-line function with its own copy of the normalisation rule, while
+`ProviderCooldowns` kept another copy. Two copies of "what counts as the same provider" fail silently in the worst
+direction: the recovery line disappears and the user is told nobody said when, about a provider that did.
+
+**Did:**
+
+- `ProviderExhaustion.soonestRecovery` — pure, takes `label to baseUrl` and `baseUrl to untilMs`, returns the
+  earliest pair or null.
+- `ProviderExhaustion.normalizeBaseUrl` — trim, strip trailing slashes, lowercase. One rule, both sides.
+- `CompressionService` — the inline `firstOrNull { … }` block is replaced by a call to it.
+- `ProviderExhaustionTest` — three new cases (7 total in this class).
+
+**Decided:** extract rather than "fix" in place. There was no bug to fix: the old inline code normalised the same
+way, so the r172 note's warning that "a differently-spelled profile URL loses the recovery line" was wrong. What
+was missing was proof, and logic buried in a huge function cannot be proven.
+
+**Not done:** the match still picks the first chain entry with a matching base URL, so two profiles on the same
+provider share one label — harmless, since the label is the provider's name. No device.
+
+**Verified:** `ProviderExhaustionTest` 8/0.
+
+## r173 — an outage is not a spent quota — 2026-12-17
+
+**State:** when every provider refuses, the message now separates the two reasons. A provider that was unreachable
+(5xx after its own retries) is named as unreachable and the advice is "one more try now"; only a spent allowance
+produces "try later" and the recovery countdown. Two providers down read as plural.
+
+**Why:** r172 taught the message to say when the first provider is free again, and it treated every refusal as a
+spent allowance. But `CompressionService` already walks past a 5xx to the next provider, so a 5xx in the `tried`
+list meant "this one was down a second ago" — and answering that with "try later" costs the user exactly the wait
+it was supposed to save. A wrong instruction is worse than a vague one.
+
+**Did:**
+
+- `ProviderExhaustion.message` takes `downLabels` (default empty) and adds one sentence for it, singular or plural,
+  keeping the recovery line when one exists.
+- `CompressionService` keeps a `down` list beside `tried`; the 5xx branch of the `HttpRetryableException` catch
+  appends to it, and 429 still goes to the cooldown store as before.
+- `ProviderExhaustionTest` gained two cases: one outage is not sold as a quota reset, and two outages read as
+  plural while the recovery line survives.
+
+**Decided:** keep `tried` as the complete list and `down` as a subset, rather than splitting the list in two. The
+message has to name every provider that refused, and only the advice depends on why.
+
+**Correction to the r172 note:** it said "5xx outages throw instead of walking the chain and so have no recovery
+line at all". That was wrong — the catch re-throws only for statuses under 500 that are not 429, so a 5xx already
+walks to the next provider. The real gap was the message, which is what this round fixes.
+
+**Not done:** a 408 still throws to the caller rather than failing over — that is a deliberate read (a timeout on
+one provider is not proof the next one is better), and it is unchanged. Label matching in the recovery line is
+still by base URL, so a differently-spelled profile URL loses it. Still no device to see the message on screen.
+
+**Verified:** `ProviderExhaustionTest` 5/0 on this box.
+
+## 172 (MultiAI round 48) — "try again later" now says when later is — 2026-12-17
+
+**State:** when every provider in the chain refuses, the error names the first one that comes back and when —
+"Groq Free API is free again in 12 minutes." When none of them said, it says that instead of inventing a time.
+Suite: 193 tests, 0 failures.
+
+**Why:** the message was "Every configured AI provider refused: Groq, Cerebras. Add another provider in Settings or
+try again later." Accurate and useless in the case that actually happens: on a free tier a refusal is a spent
+allowance with a known end, and the app had already recorded it — `ProviderCooldowns` holds the provider's own
+`Retry-After` or the moment of refusal. "Try again later" asked the user to guess a time the app was holding.
+
+**Did:**
+
+- `scraper/ProviderExhaustion.kt` (new) — `message(tried, soonestLabel, soonestRecoveryEpochMs, now)` and
+  `inWords(remainingMs)`.
+- `CompressionService` — when the chain is exhausted, reads `providerCooldowns.snapshot(now)`, maps each live
+  cooldown to the chain entry's label and its `untilEpochMs`, and takes the earliest.
+- `ProviderExhaustionTest` (new, 3 tests).
+
+**Decided:** never invent a duration. A provider that refused without a `Retry-After` has no end, and a countdown
+the user waits for that turns out to be fiction is worse than "none of them said". Also: under a minute is "in
+under a minute" rather than "in 0 minutes", and past two hours it rounds to hours, because a countdown nobody
+watches is noise.
+
+**Not done:**
+
+- The label lookup matches the cooldown's base URL against the chain entries, so a provider that was cooled by a
+  different profile spelling of the same URL shows no time rather than a wrong one — correct, but it means the
+  soonest-recovery line is missing more often than it could be.
+- 5xx failures are not in this path at all (they are thrown, not retried across the chain), so a total outage and
+  a spent quota produce different messages. That is right, but only the quota one has the recovery line.
+
+**Verified:** `:app:testDebugUnitTest` — 193 tests, 0 failures (190 before; 3 new).
+
+## 171 (MultiAI round 47) — an excluded site still sat on a dark backdrop — 2026-12-17
+
+**State:** the WebView's own background colour now follows the per-URL decision, so a site the user kept light is
+white behind and around its content instead of dark. The dead `isActiveSiteKeptLight()` is gone. Suite: 190
+tests, 0 failures.
+
+**Why:** r168/r169 made the *filter* per site, but `applyDarkModeSettings` — which sets `webView.setBackgroundColor`
+— still took the global flag. So an excluded site loaded as a light page on a dark canvas: the backdrop showed
+while the page loaded and around any content shorter than the screen, which reads as a broken page rather than a
+deliberate one. Two settings, one of them per site, is how a feature half-applies.
+
+**Did:**
+
+- `WebViewPool` — the three `applyDarkModeSettings(...)` call sites (host resume, tab configure, main-frame https
+  navigation) now pass `darkModeEnabledFor(url)`; the injection sites already did.
+- `BrowserViewModel` — removed `isActiveSiteKeptLight()`, which r170 left unused. A query nothing calls is an
+  invitation to re-introduce the stale-read bug it caused.
+
+**Decided:** keep the per-URL decision in one function (`darkModeEnabledFor`) that both the stylesheet injection
+and the WebView settings ask. The rule "is this site excluded" now has exactly one answer per URL, which is the
+same lesson as r177 in the other project: one place, or the copies drift.
+
+**Not done:**
+
+- Still unverified on a device: this is reasoned from where the background colour is set, not observed.
+- `webView.url` is null at configure time for a brand-new tab, so a new tab takes the global setting until its
+  first navigation — which is the moment the per-URL decision becomes knowable, so this is as correct as it can
+  be, but it is worth knowing.
+
+**Verified:** `:app:compileDebugKotlin` then `:app:testDebugUnitTest` — 190 tests, 0 failures.
+
+## 170 (MultiAI round 46) — the new toggle said one thing and did another — 2026-12-17
+
+**State:** the "keep this site light" button is driven by observable state, so its icon flips when it is pressed
+and survives a recomposition. Suite: 190 tests, 0 failures.
+
+**Why:** r169 read the exclusion with a plain function during composition (`isActiveSiteKeptLight()` reading
+`_uiState.value`). Nothing about the exclusion was observable, so pressing the toggle wrote the preference,
+re-injected every page and showed the snackbar — while the icon stayed on the old value until some unrelated
+state change happened to recompose the bar. A control that lies about its own state is worse than no control:
+the user presses it again, which toggles it back.
+
+**Did:**
+
+- `BrowserViewModel` — `_keptLightHosts: MutableStateFlow<Set<String>>` seeded from the store and updated from
+  `setExcluded`'s return value, exposed as `keptLightHosts`; `activeSiteHost()` returns the current page's host.
+- `BrowserScreen` — collects `keptLightHosts` and computes `isSiteKeptLight` from it, so the bar recomposes when
+  the set changes.
+- `toggleActiveSiteKeptLight()` — assigns the flow from the store's answer rather than re-reading it.
+
+**Decided:** the store stays the source of truth and the flow is a mirror of it, updated from the value the write
+returns. Reading the preference again after writing would be a second source that could disagree with the first.
+
+**Not done:**
+
+- `isActiveSiteKeptLight()` is still there and now unused by the UI; it is a reasonable query to keep, but it is
+  the kind of thing that invites the same bug back. A later round should either use it or delete it.
+- Still not verified on a device: this fix is reasoned from Compose's recomposition rules, not observed.
+
+**Verified:** `:app:testDebugUnitTest` — 190 tests, 0 failures (no new tests: this is a state-plumbing fix, and the
+rule it drives was covered in r168).
+
+## 169 (MultiAI round 45) — "Keep this site light" is a button now, not just a rule — 2026-12-17
+
+**State:** the browser bar has a sun/moon toggle next to the desktop toggle. It excludes the current site from
+forced dark mode (or brings it back), says so in a snackbar, and re-injects immediately so the page changes
+without a reload. The list persists in SharedPreferences. Suite: 190 tests, 0 failures.
+
+**Why:** r168 built the rule and the wiring and left no way to set it, which is a feature nobody can use — I said
+so in its notes. The whole point of an override is the moment a page looks wrong and the user wants that page
+fixed, and that moment is in the browser, not in a settings screen.
+
+**Did:**
+
+- `data/settings/DarkSitePreferences.kt` (new) — `DarkSiteOverrides.Storage` over one SharedPreferences string
+  set. A set rather than a table: it is read on every page finish and written once in a while.
+- `BrowserViewModel` — `darkSiteOverrides` created and assigned to the pool, `isActiveSiteKeptLight()`, and
+  `toggleActiveSiteKeptLight()` which flips the host and calls `syncDarkModeSettings()` so the change is visible
+  without a reload. A page with no host gets a snackbar instead of a silent no-op.
+- `BrowserBars` — optional `isSiteKeptLight` / `onToggleSiteKeptLight` parameters (defaults keep every other call
+  site compiling) and the button, with a `DarkMode`/`LightMode` icon and a content description that says which
+  way the press goes.
+- `BrowserScreen` — passes both from the view model.
+
+**Decided:** the toggle acts on the host, not the URL, and re-applies to every open tab rather than only the
+active one. Excluding a site is a statement about the site; leaving the other tabs on it inverted would look
+like the button half-worked.
+
+**Not done:**
+
+- **Not verified visually.** No device or emulator here: the button's placement, the icon choice and the snackbar
+  wording are compile-verified only. The bar now has five icon buttons on a phone-width row, which is exactly
+  the kind of thing that needs a look.
+- The toggle only affects pages that load after it; `syncDarkModeSettings()` re-injects into every open WebView,
+  so an SPA that keeps its DOM will still show the old decision until it re-renders.
+
+**Verified:** `:app:testDebugUnitTest` — 190 tests, 0 failures (unchanged count: this round adds UI wiring, and
+the rule it calls was covered in r168).
+
+## 168 (MultiAI round 44) — a site the filter gets wrong can now be left alone, by host — 2026-12-17
+
+**State:** `DarkSiteOverrides` holds the sites dark mode must not touch, matched by host, and the injection
+points now ask it per URL before applying the filter. No UI sets it yet — the rule and the wiring are in, the
+menu item is not. Suite: 190 tests, 0 failures.
+
+**Why:** r166/r167 made pages dark, and the standing "Not done" was that a page the filter renders badly (a
+canvas app, a site with its own dark map) could only be fixed by turning dark mode off for everything — which
+punishes the pages that were fine. An override that only works per URL would be forgotten on the next link, so
+the unit is the host.
+
+**Did:**
+
+- `webview/DarkSiteOverrides.kt` (new) — `Storage` interface, `hosts()`, `isExcluded(url)`, `setExcluded(url,
+  excluded)`, `setHostExcluded(host, excluded)`, and the static `hostOf` / `normaliseHost`.
+- `WebViewPool` — `darkSiteOverrides` field (null until wired, so behaviour is unchanged without it) and
+  `darkModeEnabledFor(url)`; all three injection points now pass a per-URL decision instead of the global flag.
+- `DarkSiteOverridesTest` (new, 6 tests).
+
+**Decided:** normalise to lowercase, strip `www.`, strip the port. One site arrives spelled several ways and an
+override that missed a spelling would look broken. `about:`, `data:` and `javascript:` URLs have no host and are
+never excluded — and never write anything to storage.
+
+**Not done:**
+
+- **No UI.** There is no menu item yet, so nothing sets an override in the app today. `WebViewPool.darkSiteOverrides`
+  has to be assigned by the app (with a SharedPreferences-backed `Storage`) and a "Keep this page light" item has
+  to be added to the site menu in `BrowserBars` — that is the next round, and it needs a device to verify.
+- The override is consulted at injection time only; an already-open page keeps its look until it reloads.
+
+**Verified:** `:app:testDebugUnitTest` — 190 tests, 0 failures (184 before this round; 6 new).
+
+## 167 (MultiAI round 43) — the dark-mode filter and the WebView's own darkening were fighting, and the page came out light — 2026-12-17
+
+**State:** exactly one darkening mechanism is active: the injected CSS filter. WebView's `isForceDarkAllowed`,
+`ALGORITHMIC_DARKENING` and the deprecated `FORCE_DARK` are off in both dark and light mode. Suite: 184 tests,
+0 failures.
+
+**Why:** r166 added the filter but left the WebView's own darkening switched on by the same flag. The two do not
+compose: WebView darkens at paint time and leaves the *computed* styles saying white, so the filter measured a
+white page, inverted a page that was already dark, and produced a light page with dark text — in dark mode, on
+exactly the pages the feature was built for. The new feature could undo itself and the code looked correct.
+
+**Did:**
+
+- `webview/DarkModeStrategy.kt` (new) — `DarkModeMechanisms(webViewForceDark, cssFilter)` with `isConsistent`
+  (never both), and `DarkModeStrategy.forEnabled(enabled)` which returns the WebView mechanism off, always.
+- `WebViewPool.applyDarkModeSettings` — reads the strategy instead of `enabled` for all three WebView settings;
+  the force-dark strategy is now `DARK_STRATEGY_WEB_THEME_DARKENING_ONLY` in both modes, which matches the
+  filter's division of labour (a site with its own dark theme keeps it).
+- `DarkModeStrategyTest` (new, 3 tests).
+
+**Decided:** the filter is the mechanism, not the WebView setting. The filter can be reasoned about — it measures
+the page, skips pages that are already dark, and can grow a per-site override — while the WebView's darkening is
+invisible to the page and cannot be measured against.
+
+**Not done:**
+
+- Still no per-site "keep this one light" override; a page that the filter renders badly can only be fixed by
+  turning dark mode off entirely.
+- The `FORCE_DARK` path is kept for older WebViews that lack `ALGORITHMIC_DARKENING`, but it is now only ever set
+  to OFF, so that branch is dead weight that could be deleted in a later round.
+
+**Verified:** `:app:testDebugUnitTest` — 184 tests, 0 failures (181 before this round; 3 new).
+
+## 166 (MultiAI round 42) — pages that ignore dark mode now get darkened, and their pictures do not turn into negatives — 2026-12-17
+
+**State:** in dark mode, a page that stays light is inverted into a dark one: the root gets a filter, images,
+video, canvas, svg and frames get the same filter again to cancel it, and a page that is *already* dark is left
+exactly as it is. Suite: 181 tests, 0 failures.
+
+**Why:** he asked for it in his own words — "لو عرفت تضيف dark reader وانت شغال في وضع الدارك مود عشان الصفحات
+تتعرض بوضع الدارك يبقى تمام", after fixes and the current work. What the app had was a request, not a result:
+it sets `color-scheme`, a `dark` class and `data-theme`, which any site that reads those honours and a site with
+a hardcoded white background ignores. Those are most of the pages a person actually opens, and they were the
+ones still white.
+
+**Did:**
+
+- `webview/ForcedDarkPages.kt` (new) — `CLASS`, `STYLE_ID`, `DARK_LUMINANCE_THRESHOLD`, `stylesheet()`,
+  `applyScript()`, `teardownScript()`, `jsString()`.
+- `WebViewPool.buildDarkModeInjectionScript` — appends the forced layer to the on branch and the teardown to the
+  off branch. Every existing injection path (page finish, history change, tab restore) already calls this, so
+  all three get it with no new call sites.
+- `ForcedDarkPagesTest` (new, 7 tests).
+
+**Decided:**
+
+- **Measure, then act.** The page's computed background is read and its relative luminance compared with 0.4
+  before anything is inverted. A site that already supports dark is dark, and inverting it would turn the one
+  correct page into a white one — the failure mode that makes people switch a feature like this off.
+- **`!important` on every rule.** Without it the page's own stylesheet wins and the feature silently does
+  nothing, which is worse than not having it.
+- **`background-color` as well as the filter.** A transparent root lets the WebView's white show through at the
+  edges of a short page.
+- **Nothing is written to the site's own preference keys**, same rule as the previous round: setting
+  `theme`/`appearance` on a third-party site changed the user's real settings there.
+
+**Not done:**
+
+- No per-site switch: a page that comes out wrong (a canvas app, a site with a dark map) can only be fixed by
+  turning dark mode off for everything. A per-host "leave this one light" override is the next step, and it
+  needs a place to live in settings.
+- The filter is applied once per page finish. A page that swaps its theme later without navigating (some SPAs)
+  keeps whatever decision was made at load.
+- Verified as text, not as pixels: there is no device or emulator here, so the stylesheet's behaviour on a real
+  page is unproven beyond its own invariants (media re-inverted, `!important` present, idempotent, teardown
+  complete).
+
+**Verified:** `:app:testDebugUnitTest` — 181 tests, 0 failures (174 before this round; 7 new).
+
+## 165 (MultiAI round 41) — the handoff brief recorded neither the provider nor the time — 2026-12-17
+
+**State:** every saved handoff brief ends with one line — `Generated by Multi-AI Browser · external-api (Groq) ·
+20261217_093940` — so a file opened tomorrow still says what produced it and when. Suite: 174 tests, 0 failures.
+
+**Why:** r164 named the answering provider, but only in a snackbar and a log line that scroll past; its "Not done"
+said the export still carried the mode and nothing durable. A handoff brief is the one artifact that outlives the
+session — it is what gets pasted into another model days later — and the first question about a bad brief is which
+provider wrote it. Until now the file had five sections and no answer.
+
+**Did:**
+
+- `TranscriptExporter.withProvenance(content, modeLabel, timestampMs)` — the brief plus a `---` rule and the line.
+  A null or blank label reads "unknown mode" rather than printing "null"; the body is trimmed first so a brief that
+  already ended in whitespace does not gain a blank line.
+- It lives in the class's `companion object`, with `timestampString()`, and the instance method calls it. That is
+  the r177 lesson applied before it bites: one function, one place, and reachable from a test without a `Context`.
+- `exportHandoffBrief` gained a `modeLabel: String?` parameter; `BrowserViewModel` passes
+  `compressionResult.compressionModeLabel`.
+- `HandoffProvenanceTest` (new, 4 tests) — the label and timestamp appear, a blank label says "unknown mode", the
+  brief's own text survives unchanged above the rule, and the line is the last thing in the file.
+
+**Decided:** put the line at the end, after a rule, not at the top. The five-section format is what a receiving
+model reads first, and the provenance is for the human holding the file; a header would push the first section down
+and change what a paste looks like.
+
+**Not done:** the timestamp is the moment of export, not of the compression that produced the content — those are
+seconds apart in practice, but a brief re-exported later gets the later time. The plain transcript export (`.md`)
+still carries no provenance line; only the handoff brief does.
+
+**Verified:** `:app:testDebugUnitTest` — 174 tests, 0 failures (170 before this round; 4 new).
+
+## 164 (MultiAI round 40) — the success message never said which provider answered — 2026-12-17
+
+**State:** a finished summary reports the mode and the provider that produced it — "external-api (Groq)" in the
+line the app already shows — so after a failover the user can see which free tier actually answered. Suite: 170
+tests, 0 failures.
+
+**Why:** r157 made a request walk a chain, r158-r163 made the cooldowns visible and ordered, and the one thing the
+result never said was who answered. On a free tier that is the question: a summary may have come from the fourth
+provider after three refusals, and the only trace was a progress line that had already scrolled past.
+
+**Did:**
+
+- `scraper/CompressionService.kt` — the failover loop remembers `answeredByLabel` for the endpoint that produced
+  the brief, and `compressionModeLabel` becomes `externalApiLabel(answeredByLabel)`: "external-api (Groq)", the
+  mode alone when nothing is known, and cut at 32 characters because a custom endpoint's label is a base URL.
+- `ExternalApiLabelTest` (new, 3 tests) — the provider is named and trimmed; an unknown provider falls back to the
+  mode alone; a long label is cut and says so.
+
+**Decided:** put it in the existing label rather than a new field. The snackbar already prints
+`"Saved 5-section summary (file) · <label> succeeded"`, so one string carries the answer with no change to the UI,
+and the label is what the log and the export record too.
+
+**Not done:** the label is not recorded anywhere durable — the export and the saved brief still carry the mode,
+not the provider. If a user comes back tomorrow asking which provider a summary came from, the answer is gone.
+
+**Verified:** `:app:testDebugUnitTest` — 170 tests, 0 failures (167 before this round; 3 new).
+
+## 163 (MultiAI round 39) — the status list showed the providers but not the order — 2026-12-17
+
+**State:** the "Provider status" list is numbered in the order a request will actually walk the providers, with
+each one's state beside it. Suite: 167 tests, 0 failures.
+
+**Why:** r160 made the walk respect the cooldown record, and r158-r162 made the record honest — but the screen
+still listed providers in configuration order with no numbers. So the one question a user has when a summary
+fails over ("which one is it trying now?") was answered in the progress line and nowhere else. A list that shows
+state without order tells you which providers are resting and leaves you to work out the rest.
+
+**Did:**
+
+- `data/settings/ProviderCooldowns.kt` — `statusRows(chain, now)`: `order()` plus the state, numbered from 1, as
+  `StatusRow(position, label, baseUrl, state)` with `ready` derived from the state.
+- `ui/SettingsScreen.kt` — renders the numbered rows, the number in the muted colour and the state in the accent
+  colour when ready.
+- `ProviderCooldownsTest` — two more tests: a resting provider is numbered last and carries its sentence; a list
+  with nothing resting is numbered as configured.
+
+**Decided:** the number is the position, not a ranking the app made up. It comes from the same `order()` the
+request walk uses, so the screen and the request cannot disagree — the rule that has paid for itself three times
+now in this project.
+
+**Not done:** the list is still read when the screen opens rather than observed, so a cooldown that begins while
+it is open shows on the next open. Nothing on the screen says *when* a provider last answered, only whether it is
+resting.
+
+**Verified:** `:app:testDebugUnitTest` — 167 tests, 0 failures (165 before this round; 2 new).
+
+## 162 (MultiAI round 38) — the status screen said "under a minute" for a provider that said two — 2026-12-17
+
+**State:** a 429 keeps two numbers apart: the pause the retry loop waits (clamped to 10 s) and the schedule the
+provider actually asked for (kept, bounded to a day), and the status list shows the second. Suite: 165 tests, 0
+failures.
+
+**Why:** r161 noticed this and left it: `parseRetryAfterMs` was written for the pause between retries inside one
+request, where waiting longer than ten seconds is worse than failing, so it clamps. r158 then stored that same
+clamped number as the cooldown, so a provider that said "Retry-After: 120" was shown as "again in under a
+minute". One number, two jobs, and the one the user reads was the wrong one.
+
+**Did:**
+
+- `scraper/CompressionService.kt` — `HttpRetryableException.retryAfterScheduleMs`, parsed by a new
+  `parseRetryAfterScheduleMs` (seconds to ms, bounded to 1 s .. 24 h) and carried alongside the existing pause.
+  Both `onProviderRefused` call sites for a 429 — the failover walk and the connection test — now pass the
+  schedule rather than the pause.
+- `ConnectionTestQuotaTest` — the 429 case now asserts the record holds 120 000 ms, not the 10 000 ms clamp, with
+  the reason written in place.
+- `ProviderCooldownsTest` — `theProvidersOwnRetryAfterReachesTheSentence`: the sentence reads "rate limited ·
+  again in about 2 min".
+
+**Decided:** two numbers rather than one with a flag. The pause and the schedule answer different questions and
+have different right answers, and a shared field would keep producing this bug every time someone changed one of
+them. The pause stays clamped because a mid-request wait of two minutes is a hang from the user's point of view;
+the schedule is bounded to a day because a nonsense header should not park a provider for a decade.
+
+**Not done:** a 402/403 still carries no schedule at all — those providers rarely send one, and the record keeps
+"out of quota" with no end, which is what the response said. If a provider starts sending Retry-After on 402 it
+will be ignored; nothing reads that header on that branch today.
+
+**Verified:** `:app:testDebugUnitTest` — 165 tests, 0 failures (164 before this round; 1 new, 1 corrected).
+
+## 161 (MultiAI round 37) — the Test button was the one path whose result was thrown away — 2026-12-17
+
+**State:** a connection test records what it learned, in both directions: a working test clears a provider's
+refusal, and a 402/403/429 test records it — and the message now says "This provider is out of quota." instead of
+only the upstream status. Suite: 164 tests, 0 failures.
+
+**Why:** r158-r160 built a record of which providers are resting, r159 kept it honest, r160 read it — and the one
+request a user drives by hand still went around all of it. So the status list could say "out of quota" while the
+Test button had just succeeded, or "ready" straight after a 402. A user pressing Test is asking the app the same
+question the status list answers, and the app was answering it twice with different memory.
+
+**Did:**
+
+- `scraper/CompressionService.kt` — `testConnection` calls `onProviderAnswered` on success and `onProviderRefused`
+  on 402/403 and on a 429, with the provider's Retry-After carried through. The failure message gained a headline
+  for the two cases a free-tier user meets most: "This provider is out of quota." and "This provider is rate
+  limiting."
+- `ConnectionTestQuotaTest` (new, 4 tests) — a 402 is recorded and explained; a working test clears an old
+  refusal; a 429 is recorded with the retry-after the provider sent; a 401 is *not* recorded, because a bad key
+  is not a spent allowance and the user can fix it in ten seconds.
+
+**Decided:** 401 is deliberately not a cooldown. The record exists to answer "can I use this provider now", and a
+provider refusing a wrong key is usable the moment the key is fixed; putting it in the resting list would hide
+the real problem behind a status that looks like a wait.
+
+**Not done:** `parseRetryAfterMs` clamps a Retry-After into 250 ms .. 10 s, because it was written for the pause
+between retries inside one request. The status list now reads that clamped value, so a provider that said "120
+seconds" is shown as "again in under a minute". The clamp is right for the retry loop and wrong for the record;
+they need to stop sharing one number, and that is the next round's job. The test harness serves HTTP from a bare
+`ServerSocket` because MockWebServer is not on this module's test classpath and cannot be added offline.
+
+**Verified:** `:app:testDebugUnitTest` — 164 tests, 0 failures (160 before this round; 4 new).
+
+## 160 (MultiAI round 36) — the app recorded which providers were resting and then ignored it — 2026-12-17
+
+**State:** a provider with a live cooldown is tried after the ones that are ready, so the first request after a
+refusal does not pay again for what the file already knows. Suite: 160 tests, 0 failures.
+
+**Why:** r158 wrote the record, r159 kept it honest, and nothing read it. Every request still started with the
+active endpoint even when that endpoint had answered "out of quota" seconds earlier — a wasted round trip on a
+phone, and on a provider that reports 429 without parking an account, a wasted request too. Three rounds of
+plumbing with the last connection missing is the same defect this project keeps producing, one layer up: the
+data was right, the decision never asked for it.
+
+**Did:**
+
+- `data/settings/ProviderCooldowns.kt` — `order(chain, now)`: the providers with a live cooldown move to the end,
+  in their existing order among themselves, and everything else keeps its order. A chain of one is returned
+  untouched.
+- `scraper/CompressionService.kt` — takes the store and orders the chain before walking it.
+- `ui/BrowserViewModel.kt` — passes the same store the callbacks write to.
+- `ProviderCooldownsTest` — four more tests: a resting provider is tried after the ready ones; resting providers
+  are moved rather than dropped (all resting keeps the original order); an expired record moves nothing; a
+  single-provider chain is untouched.
+
+**Decided:** move, never drop. A record is evidence about the last attempt, not a promise about the next one, and
+a chain that refused to try anything because of a line in a file would be worse than a wasted round trip. If
+every provider is resting the order is exactly as configured, so the request still happens.
+
+**Not done:** the order is computed when the request starts and not updated mid-walk, so a provider that starts
+resting during the walk (the one that just refused) is still tried again if it appears twice in the chain — it
+cannot, since the chain is deduped. The status list on the Settings screen still does not show *order*, only
+state, so a user cannot see which provider will be tried first.
+
+**Verified:** `:app:testDebugUnitTest` — 160 tests, 0 failures (156 before this round; 4 new).
+
+## 159 (MultiAI round 35) — a provider that answered was still shown as out of quota — 2026-12-17
+
+**State:** a provider that produces a summary clears its own record, so the status list says "ready" again the
+moment it works. Suite: 156 tests, 0 failures.
+
+**Why:** r158 decided — correctly — not to invent an expiry for a 402 that arrives without a Retry-After: the
+provider said "finished", not "wait five minutes", so the record stays until something replaces it. Nothing ever
+did. A provider that reported an exhausted quota once was shown as resting for ever, including after it had
+answered the next request. That is the failure this project keeps finding in its own work: a flag whose condition
+stopped matching its source, because only one of the two writers was ever written.
+
+**Did:**
+
+- `data/settings/ProviderCooldowns.kt` — `recordSuccess(baseUrl)`: removes that provider's record, trailing slash
+  and all, and rewrites the file only when something was actually removed.
+- `scraper/CompressionService.kt` — an `onProviderAnswered` callback, invoked with the endpoint that produced the
+  brief, so the loop reports both halves of what it learns instead of only the refusals.
+- `ui/BrowserViewModel.kt` — wired to `recordSuccess`.
+- `ProviderCooldownsTest` — three more tests: an answer clears the record (and a trailing slash still matches); a
+  success for a provider with no record changes nothing; the clear survives the process.
+
+**Decided:** the record has two writers now, and the successful one wins on a plain removal rather than on a
+"last success" field. A timestamp would have made the screen say "last answered 2 min ago, out of quota since" —
+two facts that contradict each other, for a provider that is plainly working. The status list answers one
+question: can I use this provider now.
+
+**Not done:** `testConnection` still neither records a refusal nor clears one, so a provider verified from
+Settings does not update the list; it is the one path that talks to a provider without going through the
+failover loop. The list is still read when the screen opens rather than observed.
+
+**Verified:** `:app:testDebugUnitTest` — 156 tests, 0 failures (153 before this round; 3 new).
+
+## 158 (MultiAI round 34) — the app remembers which provider refused, and says so — 2026-12-17
+
+**State:** every provider that refuses with an exhausted quota or a rate limit is recorded with the status, the
+time and how long it said to wait, and Settings shows a "Provider status" list — "ready", or "out of quota ·
+again in about 40 min". Suite: 153 tests, 0 failures.
+
+**Why:** this is the last third of his direction, and the one r157 made possible. The failover walk learned
+something every time it moved to the next provider — that this one is finished, and until when — and threw it
+away. A user on a free tier had no way to see which of their providers was resting; they found out by watching a
+summarization fail over, or by trying again and failing again.
+
+**Did:**
+
+- `data/settings/ProviderCooldowns.kt` (new) — one tab-separated line per provider in a small file next to the
+  settings: base URL (trimmed, no trailing slash), status, time, retry-after. `snapshot()` drops what has expired
+  and rewrites the file rather than growing a history nobody asked for; `describe()` turns a record into a
+  sentence a person can read. A null file keeps it in memory, which is what the tests use.
+- `scraper/CompressionService.kt` — an `onProviderRefused` callback, invoked on 402/403 (a finished quota) and on
+  a 429 that survived its retries. A 5xx is a bad moment, not a spent allowance, and is not recorded.
+- `ui/BrowserViewModel.kt` — the store lives beside the service, backed by `filesDir/provider-cooldowns.tsv`, so
+  it survives the process being killed.
+- `ui/SettingsScreen.kt` — "Provider status": every endpoint in the failover chain, with its state or "ready".
+- `ProviderCooldownsTest` (new, 7 tests) — a refusal is remembered and described; a trailing slash is the same
+  provider; a cooldown expires when the provider said it would; a 402 with no Retry-After does not expire on its
+  own; the record survives the process (a second instance over the same file); recording again replaces the old
+  line; a provider that has not refused describes as nothing.
+
+**Decided:** no invented expiry. A 402 with no Retry-After means "finished", not "wait five minutes", so it is
+kept until it is replaced — inventing a duration would put a number on the screen the provider never gave. A 429
+keeps whatever Retry-After the provider sent, because that one is a real number from the source.
+
+**Not done:** the list is read when the Settings screen opens, so a cooldown that starts while the screen is open
+does not appear until it is reopened; there is no live flow behind it yet. The record is written by the
+summarization path only — `testConnection` in Settings can also be refused, and its refusals are not recorded.
+Nothing is recorded for the web-tab mode, which has no provider to be refused by.
+
+**Verified:** `:app:testDebugUnitTest` — 153 tests, 0 failures (146 before this round; 7 new).
+
+## 157 (MultiAI round 33) — a free provider that runs out of quota hands over to the next one — 2026-12-17
+
+**State:** a summarization request now walks a chain — the endpoint in settings first, then every enabled
+profile in priority order — and a provider that reports a finished quota or keeps answering 429 hands over to
+the next one instead of ending the request. Suite: 146 tests, 0 failures.
+
+**Why:** this is the half of his direction r156 did not cover. r154-r156 made the *choice* of provider honest
+and r156 stopped a paid provider being used by accident, but every request still went to the single endpoint
+saved in settings. So the person this work is for — on a free tier — lost the summarization the moment that
+tier's quota ran out, with four other free providers already configured in the list and never tried. A free
+tier with no failover is a free tier that works until it is used.
+
+**Did:**
+
+- `data/settings/CompressionSettingsRepository.kt` — `ProviderEndpoint` (label, baseUrl, apiKey, modelName,
+  providerFormat) and `failoverChain(settings)`: active endpoint first, then enabled profiles in order, each
+  endpoint once (same base URL and model = same place), nothing free-only mode refuses, and a keyed endpoint
+  with no key skipped while a local one is kept.
+- `scraper/CompressionService.kt` — `QuotaExhaustedException` for 402/403 (how the free tiers report an
+  exhausted quota) and a `status` on `HttpRetryableException`; `invokeLlmWithRetry` no longer retries a finished
+  quota three times on the same key; `compressViaExternalApi` walks the chain, tells the user which provider it
+  is switching to, and if none answers, throws a message naming every one that refused. The context-overflow
+  re-split now happens per endpoint rather than once for the whole chain.
+- `FailoverChainTest` (new, 7 tests) — active first then profiles in order; a disabled profile is absent; the
+  same endpoint is never offered twice; free-only leaves only what it would let a request use; a keyed endpoint
+  with no key is skipped but a local one is kept; nothing usable gives an empty chain; the format travels with
+  the endpoint so a Gemini-shaped profile is not called with the OpenAI shape.
+
+**Decided:** fail over on 402/403 and on 429/5xx that survived their own retries, and on nothing else. A 401 is
+a wrong key — the next provider is not the answer to that, and silently moving on would hide the mistake. This
+is the r107 rule from the other project: a caller is told what happened, not handed a substitute.
+
+**Not done:** the request path itself is compile-verified but not exercised by a test — `compressViaExternalApi`
+is private and needs an OkHttp call per provider, so what is tested is the chain and the shape of the data. The
+quota classification (402/403 → `QuotaExhaustedException`) is not unit-tested either; it is two lines at the two
+HTTP error sites. There is still no quota/cooldown screen and no record of which provider answered last.
+
+**Verified:** `:app:testDebugUnitTest` — 146 tests, 0 failures (139 before this round; 7 new).
+
+## 156 (MultiAI round 32) — free-only mode: a request to a paid provider is refused before it is sent — 2026-12-17
+
+**State:** a "Free-only mode" switch in Settings. When it is on, a summarization request whose base URL is not a
+free provider, not on the device, and not a loopback address is refused with a message naming what it was about
+to call. Suite: 139 tests, 0 failures.
+
+**Why:** his direction is to make the app usable for people who do not pay, and r154/r155 made the *choice* of
+provider honest — 24 presets, the free ones first, and a picker that can hide the paid ones. None of that stops
+the thing that actually costs money: the summarizer sends to whatever `baseUrl` and `apiKey` are saved, whether
+that is a free tier or a funded OpenAI key. A mode that only filters a menu would be a label, not a promise.
+
+**Did:**
+
+- `data/settings/CompressionSettingsRepository.kt` — `CompressionSettings.freeOnlyMode` (default off), saved and
+  read under `free_only_mode`, and `freeOnlyRefusal(baseUrl, freeOnly)` as the single rule: allowed when the mode
+  is off, when the host is on the device or the loopback (`localhost`, `127.0.0.1`, `::1`, `.local`), or when
+  the URL matches a preset this build marks `freeTier`; refused otherwise, with the preset's label or the host
+  in the message. A blank base URL is left to the more specific "Base URL is missing" error, which fires first.
+- `scraper/CompressionService.kt` — the guard runs in `compressViaExternalApi` after the base-URL and key
+  checks and before the request is built, so chunked and single-shot summarization are both covered by one call
+  site.
+- `ui/SettingsScreen.kt` — the switch, above the API section, with what it does written under it (local models
+  always count as free).
+- `FreeOnlyModeTest` (new, 7 tests) — mode off refuses nothing; a free provider is allowed; a paid one is refused
+  and named; a trailing slash or surrounding spaces do not turn a free provider into a paid one; Ollama,
+  localhost and a LAN address are allowed; an unknown endpoint is refused and the host is named; a blank base URL
+  is left to the other error.
+
+**Decided:** an unknown endpoint is refused rather than assumed free. A custom base URL is an unknown price, and
+the mode exists to stop the unknown — but the device and the loopback are allowed without matching a preset,
+because Ollama and LM Studio are the case this mode is most useful for and they cost nothing by construction.
+The LAN address (`192.168.x.x`) is *not* allowed under free-only: it is somebody's machine and its price is not
+this app's to assume. That asymmetry is deliberate and it is in the test.
+
+**Not done:** the guard is compile-verified at its call site but not exercised by a test — `compressViaExternalApi`
+is private and reaching it needs a WebView, so what is tested is the rule, not the throw. Free-only mode does not
+yet pick a free provider for the user when it refuses (it names the problem and stops), and there is still no
+automatic failover to a free provider when a free tier's quota runs out — that is the next round, and it is the
+half of his direction this one does not cover.
+
+**Verified:** `:app:testDebugUnitTest` — 139 tests, 0 failures (132 before this round; 7 new). The suite compiles
+the main sources, which is what covers the new call site.
+
+## 155 (MultiAI round 31) — the picker asks which providers are free instead of the user knowing — 2026-12-17
+
+**State:** the "Add API Profile" menu is grouped into "Free to start" and "Paid", a "Free providers only" switch
+narrows it to the free tier, and a profile whose key is still blank shows a button to the page that issues that
+key. Suite: 132 tests, 0 failures.
+
+**Why:** r154 put `freeTier` and `keyUrl` on every preset and nothing read them, so the only way to know a
+provider was free was the `-free` in one id. The person this round is for is the one who will not pay: they open
+the provider menu, see twenty-four names, and have no way to tell which of them they can start on tonight.
+
+**Did:**
+
+- `data/settings/CompressionSettingsRepository.kt` — `addProviderMenu(freeOnly)` returns the menu as data:
+  a free heading, the free presets, a paid heading and the paid presets (dropped in free-only mode), and the
+  keyless `web-tab` mode last in both cases, because it is the one option that needs no key at all and free-only
+  mode must not be the thing that hides it. `PresetMenuEntry` is top level, not nested in `CompressionSettings`'s
+  companion: a classifier nested in a companion object is not reachable through the outer class name, which is
+  what the first build of this round failed on.
+- `ui/SettingsScreen.kt` — a "Free providers only" switch above the Add button (screen state, not a saved
+  setting: it decides what this menu shows, never which profiles run); the menu renders `addProviderMenu`, with
+  headings as disabled rows; and each profile card with a blank key shows "Free tier · get a key" or "Get a key"
+  opening `keyUrl` through `LocalUriHandler`.
+- `ProviderPresetsTest` — two tests: the full menu offers every preset exactly once, free group first, paid
+  second, web-tab last; and free-only mode hides the paid providers and the paid heading while keeping web-tab.
+
+**Decided:** the free/paid split is computed in the settings object, not in the screen, so a second screen that
+offers providers cannot disagree about which ones are free. That is the same rule that failed me in r147 and
+r160: one fact, one function.
+
+**Not done:** no free-only mode for the summarizer itself (this filters the picker, it does not stop a paid
+profile already in the list from running), no quota or cooldown screen, no automatic failover on an exhausted
+free quota, and none of the 24 endpoints has been called with a real key.
+
+## 154 (MultiAI round 30) — the provider list became data, free tiers first — 2026-12-17
+
+**State:** the app offers 24 AI providers instead of 6, the free ones are listed before the paid ones, and each
+preset says whether it is free and where a user gets a key. Suite: 130 tests, 0 failures.
+
+**Why:** his direction this round, in his words: make it easier for users who do not pay, and add as many
+providers as possible. Six presets were hard-coded, and "is this free" was knowledge held in nobody's code —
+kilo, gemini-free, groq, openrouter and nvidia were a list, and the only thing that said which of them a user
+could start on without paying was the `-free` in one id. That is exactly the fact the next feature needs
+(free-only mode, a quota screen), so it becomes a field on the preset rather than a rule written somewhere
+else later. Same defect as r147 and r160 in a different costume: a fact stored in one place and inferred in
+another.
+
+**Did:**
+
+- `data/settings/CompressionSettingsRepository.kt` — `CompressionProviderPreset` gained `freeTier: Boolean =
+  false` and `keyUrl: String = ""`. `PRESETS` went from 6 to 24: free tier first (gemini-free, groq, cerebras,
+  openrouter, mistral, github-models, sambanova, glm, qwen, together-free, ollama, lmstudio), then paid (kilo,
+  openai, anthropic, deepseek, xai, nvidia, perplexity, moonshot, deepinfra, fireworks, cohere), then the keyless
+  `web-tab` entry last, which is the default mode and must not be buried. `MAX_API_PROFILES` 10 -> 24, because a
+  cap below the preset count silently stops the picker halfway down the list. `FREE_PRESETS` is the filtered
+  view, so nothing else has to repeat the list.
+- `ProviderPresetsTest` (new, 5 tests) — ids unique and every preset complete; the free set is exactly those
+  twelve ids and no paid preset claims to be free; every keyed preset carries an `http` keyUrl; ollama and
+  lmstudio are addressed on loopback (a typo there sends a private transcript to a stranger's host); every keyed
+  preset speaks the OpenAI-compatible shape, since a preset that quietly claimed another format would look like
+  a key problem to the user.
+- `CompressionServiceTest` — the old test pinned `assertEquals(6, ...)` and the six ids in order. Its count and
+  order assertions moved to `ProviderPresetsTest`; what stays is what that class is about, that the keyless mode
+  is still offered and still last. Reason written in place.
+
+**Decided:** the picker in `SettingsScreen` needs no change to show the new providers — it iterates `PRESETS` —
+but nothing reads `freeTier` or `keyUrl` yet, so this round adds capability, not a visible feature. The next
+round is the screen: a free section with the key link, and free-only mode as a filter over `FREE_PRESETS`.
+
+**Not done:** no free-only toggle, no quota or cooldown screen, no per-provider rate-limit knowledge, and none of
+the 24 endpoints has been exercised against a real key — the tests assert the shape of the data, not that the
+provider answers.
+
+## 153 (MultiAI round 29) — the text log kept 2000 entries and said nothing about the rest — 2026-12-17
+
+**State:** a saved text log whose buffer was capped now opens with a TRUNCATED LOG note naming how many entries
+were dropped. Suite: 125 tests, 0 failures.
+
+**Why:** `MAX_LOG_ENTRIES = 2000` has been enforced since the recorder was written, by dropping the oldest entry
+when the buffer is full. Nothing recorded that it happened, and nothing in the saved file said so — so a log
+that begins mid-session looks exactly like a log of a session that began there. That is the defect r141 fixed
+for the `.har` ("a HAR that shows the newest 200 calls and says nothing is telling its reader they are looking
+at the whole session"), still present in the other artifact written by the same save. The `.txt` is the file the
+user actually reads and forwards; a truncated one that does not say so is the worse of the two.
+
+**Did:**
+
+- `scraper/DiagnosticRecorder.kt` — `droppedEntries` counted where the buffer is trimmed, reset in
+  `startRecording()` with the rest of the session state, and `entryCapNote(dropped)` prepended to the saved
+  content. The note says what was dropped, what the cap is, and what that means: anything before the first
+  timestamp below happened and is not in this file.
+- `DiagnosticLogSectionTest` — no note at zero or below, and the note names the count and the cap.
+
+**Decided:** a header rather than a footer. A reader who scrolls to the end has already read the log as if it
+were complete; the one place the correction can change how everything after it is read is the top.
+
+**Not done:** the note counts entries, not time — it cannot say *when* the dropped entries happened, and the
+oldest surviving entry's timestamp is the only evidence of where the log begins. Nor does the buffer keep a
+first-dropped timestamp, which would make the note say "before 14:02" instead of "before the first timestamp
+below".
+
+**Verified:** `:app:testDebugUnitTest --tests DiagnosticLogSectionTest --tests HarExportTest` — 22 tests, 0
+failures (`BUILD SUCCESSFUL`, 22 s): `DiagnosticLogSectionTest` 5 (one new), `HarExportTest` 17.
+
+## 152 (MultiAI round 28) — a capture left on another tab kept its turns in a buffer nobody flushed — 2026-12-17
+
+**State:** starting a capture on a new tab closes the one still running on the old tab, so its turns reach the
+disk. Suite: 124 tests, 0 failures.
+
+**Why:** `TranscriptStreamBridge` opens a `BufferedWriter` with a 64 KB buffer per session, and assembly reads
+the *file*. The view model only reuses a session on the same tab — on a different tab it starts a new one and
+replaces `manualCaptureSession` outright, so the old session's writer was never closed: up to 64 KB of captured
+turns stayed in memory, the spool on disk was short, and nothing could ever finish or flush it, because the
+reference to it was gone. The user's own scrolling had produced turns that the export silently did not contain.
+
+**Did:**
+
+- `ui/BrowserViewModel.kt` — `startManualCapture` closes a session belonging to another tab before opening the
+  new one: flush and close, not delete, so the spool stays on disk as evidence even though the caller has
+  already moved away and cannot finish it.
+- `ManualCaptureAssemblerTest` — two sessions open at once: closing the first puts its turn on disk, and the
+  second's turn is not in that file. That is the property the bridge has to hold for the fix to mean anything.
+
+**Decided:** flush rather than abort. Aborting deletes the file, which is the right answer for a capture the
+user cancelled and the wrong one for a capture the app abandoned on their behalf — they did the scrolling, so
+the partial file is theirs to keep.
+
+**Not done:** the abandoned spool is never surfaced — it sits in app-private `transcripts/` with no row in the
+database and no way to finish it from the UI, so "kept as evidence" means "kept, in practice, unseen". A row
+with a `partial` flag would be the honest completion of this round, and it needs a schema change.
+
+**Verified:** `:app:testDebugUnitTest --tests ManualCaptureAssemblerTest` — 8 tests, 0 failures (`BUILD
+SUCCESSFUL`, 52 s).
+
+## 151 (MultiAI round 27) — a partly-positioned capture was silently interleaved out of order — 2026-12-17
+
+**State:** the assembler has one ordering rule for the whole export, and the file says when that rule was not
+document order. Suite: 123 tests, 0 failures.
+
+**Why:** the manual capture writes each turn as the user scrolls, with the turn's page position, and the
+assembler sorts by that position. A page that reports no position at all was handled: every capture sits at 0
+and the assembler reverses capture order instead, which is right because scrolling up finds the newest turn
+first. A page that reported positions for *some* turns and not others was not handled — `sortedBy { position }`
+put every unknown at 0, so those turns landed at the top of the export in capture order, interleaved with real
+positions and renumbered as if they came first. The header said nothing. That is a silent fidelity failure in
+the one artifact whose whole job is fidelity: the file reads perfectly and is in the wrong order.
+
+**Did:**
+
+- `scraper/ManualCaptureAssembler.kt` — mixed positions are now treated like missing ones: if any capture has no
+  position, the whole export uses capture order (reversed) rather than half of each rule. `Result` gains
+  `orderedByPosition`, and when it is false the markdown carries a note after the header: "N of M turn(s) had
+  no page position, so this export is in capture order rather than document order."
+- `ManualCaptureAssemblerTest` — one unknown among two known turns: the export is in capture order, the note
+  names the count, and the three turns come out in the order the note promises. Fully positioned: document
+  order and no note.
+
+**Decided:** one rule for the whole document rather than a best-effort merge. Interpolating an unknown turn
+between its neighbours would look tidier and would be a guess presented as an order; saying "capture order" and
+naming how many turns are affected is something the reader can act on.
+
+**Not done:** the note is prose, not a field — nothing downstream can read "this export's order is approximate"
+without parsing the header. And a capture that reports a *wrong* position (a page whose scroll container moves
+mid-capture) is still trusted completely; detecting that needs a monotonicity check the assembler does not do.
+
+**Verified:** `:app:testDebugUnitTest --tests ManualCaptureAssemblerTest` — 7 tests, 0 failures (`BUILD
+SUCCESSFUL`, 53 s).
+
 ## 150 (MultiAI round 26) — the .har carried every call since launch, and the .txt called it this session — 2026-12-17
 
 **State:** a diagnostic recording now starts with an empty HTTP buffer. Suite: 121 tests, 0 failures.

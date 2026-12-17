@@ -116,7 +116,23 @@ class CompressionService(
         // The app's own calls are recorded as HAR samples, so a diagnostic export can be opened in
         // DevTools instead of read aloud. Redaction of Authorization/Cookie happens at export.
         .eventListener(HarRecorder.listener)
-        .build()
+        .build(),
+    /**
+     * Called when a provider refuses for a reason worth remembering: an exhausted quota (402/403) or a rate
+     * limit that survived its retries (429). r158 stores it so the settings screen can say which provider is
+     * resting and until when, instead of the user finding out by trying.
+     */
+    private val onProviderRefused: ((baseUrl: String, status: Int, retryAfterMs: Long?) -> Unit)? = null,
+    /**
+     * Called with the endpoint that actually produced the brief, so a provider that answered stops being shown as
+     * resting (r159). One success is enough evidence that the allowance is back.
+     */
+    private val onProviderAnswered: ((baseUrl: String) -> Unit)? = null,
+    /**
+     * What the app has learned about each provider. Its only job here is order: a provider that refused a minute
+     * ago is tried after the ones that have not (r160).
+     */
+    private val providerCooldowns: com.multiai.browser.data.settings.ProviderCooldowns? = null
 ) {
     suspend fun compressTranscript(
         markdownTranscript: String,
@@ -217,15 +233,33 @@ class CompressionService(
                 forceMaxCompletionTokens = usesMaxCompletionTokens(settings.modelName)
             )
             val modelLabel = settings.modelName.ifBlank { settings.providerFormat.defaultModel }
+            // r161: a test that worked is the same evidence a summary is, so the status list hears it too.
+            onProviderAnswered?.invoke(trimmedBase)
             ConnectionTestResult(
                 ok = true,
                 message = "Connected to $modelLabel: \"${reply.replace('\n', ' ').take(48)}\""
             )
         } catch (e: Exception) {
-            ConnectionTestResult(
-                ok = false,
-                message = e.localizedMessage?.takeIf { it.isNotBlank() } ?: "Connection test failed."
-            )
+            // r161: and a test that was refused is the same evidence a failed summary is. Before this the one
+            // path a user drives by hand was the only one whose result was thrown away — so the status list
+            // could say "out of quota" while the Test button had just succeeded, or "ready" after a 402.
+            val refusal = when (e) {
+                is QuotaExhaustedException -> e.status
+                is HttpRetryableException -> e.status?.takeIf { it == 429 }
+                else -> null
+            }
+            if (refusal != null) {
+                // The schedule, not the retry pause: this number is what the status list shows (r162).
+                val retryAfter = (e as? HttpRetryableException)?.retryAfterScheduleMs
+                onProviderRefused?.invoke(trimmedBase, refusal, retryAfter)
+            }
+            val detail = e.localizedMessage?.takeIf { it.isNotBlank() } ?: "Connection test failed."
+            val headline = when (refusal) {
+                402, 403 -> "This provider is out of quota. "
+                429 -> "This provider is rate limiting. "
+                else -> ""
+            }
+            ConnectionTestResult(ok = false, message = headline + detail)
         }
     }
 
@@ -365,6 +399,11 @@ class CompressionService(
                 "Missing API key for $trimmedBase. Enter an API key in Settings or switch to Cookie-Safe Web-Tab AI."
             )
         }
+        // r156: free-only mode is a promise about money, so it is answered before the request is built. The
+        // rule lives in the settings object so the switch, this guard and any future caller ask one question.
+        CompressionSettings.freeOnlyRefusal(trimmedBase, settings.freeOnlyMode)?.let { refusal ->
+            throw IllegalStateException(refusal)
+        }
 
         // Roo Code #6824/#8821: clamp reserved output tokens proportionally to target budget
         val maxOutputTokens = (settings.targetBudgetChars / 3.5).toInt().coerceIn(768, 8192)
@@ -377,33 +416,121 @@ class CompressionService(
         var effectiveChunks = chunks
         var usedMapReduce = chunks.size > 1
 
-        val rawBrief = try {
-            summarizeChunksViaLlm(
-                chunks = effectiveChunks,
-                settings = settings,
-                maxOutputTokens = maxOutputTokens,
-                chainGuidance = chainGuidance,
-                hopNumber = hopNumber,
-                onProgress = onProgress
-            )
-        } catch (_: ContextOverflowException) {
-            // Context overflow (HTTP 413 / token limit): strictly re-split raw input into smaller chunks
-            onProgress("Context window exceeded — halving chunk size & retrying with ${settings.modelName}...")
-            val reducedChunkLimit = (settings.chunkSizeChars / 2).coerceAtLeast(1_500)
-            val splitAttempt = splitIntoChunks(combinedInput, reducedChunkLimit)
-            effectiveChunks = if (splitAttempt.size > effectiveChunks.size) {
-                splitAttempt
-            } else {
-                splitIntoChunks(combinedInput, (reducedChunkLimit / 2).coerceAtLeast(1_000))
+        // r157: one attempt against one endpoint. Pulled out of the loop below so the context-overflow retry
+        // happens per endpoint, not once for the whole chain.
+        suspend fun attemptWith(active: CompressionSettings): String {
+            var attemptChunks = effectiveChunks
+            var attemptMapReduce = usedMapReduce
+            val brief = try {
+                summarizeChunksViaLlm(
+                    chunks = attemptChunks,
+                    settings = active,
+                    maxOutputTokens = maxOutputTokens,
+                    chainGuidance = chainGuidance,
+                    hopNumber = hopNumber,
+                    onProgress = onProgress
+                )
+            } catch (_: ContextOverflowException) {
+                // Context overflow (HTTP 413 / token limit): strictly re-split raw input into smaller chunks
+                onProgress("Context window exceeded — halving chunk size & retrying with ${active.modelName}...")
+                val reducedChunkLimit = (active.chunkSizeChars / 2).coerceAtLeast(1_500)
+                val splitAttempt = splitIntoChunks(combinedInput, reducedChunkLimit)
+                attemptChunks = if (splitAttempt.size > attemptChunks.size) {
+                    splitAttempt
+                } else {
+                    splitIntoChunks(combinedInput, (reducedChunkLimit / 2).coerceAtLeast(1_000))
+                }
+                attemptMapReduce = attemptChunks.size > 1
+                summarizeChunksViaLlm(
+                    chunks = attemptChunks,
+                    settings = active,
+                    maxOutputTokens = maxOutputTokens.coerceAtMost(4096),
+                    chainGuidance = chainGuidance,
+                    hopNumber = hopNumber,
+                    onProgress = onProgress
+                )
             }
-            usedMapReduce = effectiveChunks.size > 1
-            summarizeChunksViaLlm(
-                chunks = effectiveChunks,
-                settings = settings,
-                maxOutputTokens = maxOutputTokens.coerceAtMost(4096),
-                chainGuidance = chainGuidance,
-                hopNumber = hopNumber,
-                onProgress = onProgress
+            effectiveChunks = attemptChunks
+            usedMapReduce = attemptMapReduce
+            return brief
+        }
+
+        // The chain is the active endpoint and then the enabled profiles, minus anything free-only mode
+        // refuses. A provider that answers "quota finished" (402/403) or keeps answering 429 after its own
+        // retries is skipped for the next one, and the user is told which one is being tried instead.
+        val chain = providerCooldowns?.order(CompressionSettings.failoverChain(settings))
+            ?: CompressionSettings.failoverChain(settings)
+        if (chain.isEmpty()) {
+            throw IllegalStateException(
+                "No usable AI provider is configured. Add a provider in Settings, or turn free-only mode off."
+            )
+        }
+        val tried = mutableListOf<String>()
+        // r173: who was down rather than out of quota. Kept apart from `tried` because the two need different
+        // advice in the final message.
+        val down = mutableListOf<String>()
+        var lastFailure: Exception? = null
+        var rawBrief: String? = null
+        // r164: who actually answered, so the success message can say it. On a free tier that is the whole
+        // question — "which provider did my summary come from" — and it was answered in the progress line for a
+        // switch and nowhere at all for the result.
+        var answeredByLabel: String? = null
+        for (endpoint in chain) {
+            val active = settings.copy(
+                baseUrl = endpoint.baseUrl,
+                apiKey = endpoint.apiKey,
+                modelName = endpoint.modelName,
+                providerFormat = endpoint.providerFormat
+            )
+            if (tried.isNotEmpty()) {
+                onProgress("${tried.last()} is out of quota — switching to ${endpoint.label}…")
+            }
+            try {
+                rawBrief = attemptWith(active)
+                answeredByLabel = endpoint.label
+                onProviderAnswered?.invoke(endpoint.baseUrl)
+                break
+            } catch (e: QuotaExhaustedException) {
+                tried += endpoint.label
+                lastFailure = e
+                onProviderRefused?.invoke(endpoint.baseUrl, e.status, null)
+            } catch (e: HttpRetryableException) {
+                // 429 or 5xx survived invokeLlmWithRetry's own three attempts: this endpoint is not answering
+                // now, and the next one may. Anything else is a real error and belongs to the caller.
+                if (e.status != 429 && (e.status ?: 500) < 500) throw e
+                tried += endpoint.label
+                lastFailure = e
+                // 429 is the only one worth remembering here: a 5xx is a bad moment, not a spent allowance.
+                if (e.status == 429) {
+                    onProviderRefused?.invoke(endpoint.baseUrl, 429, e.retryAfterScheduleMs)
+                } else {
+                    down += endpoint.label
+                }
+            }
+        }
+        if (rawBrief == null) {
+            // r172: say when the first one is free again, from what the cooldown store already recorded.
+            val now = System.currentTimeMillis()
+            // r174: the match lives in ProviderExhaustion, where it is tested, instead of a second copy of the
+            // normalisation rule inline here.
+            val soonest = providerCooldowns
+                ?.snapshot(now)
+                ?.let { snapshot ->
+                    ProviderExhaustion.soonestRecovery(
+                        chain = chain.map { it.label to it.baseUrl },
+                        cooldowns = snapshot.map { it.baseUrl to it.untilEpochMs }
+                    )
+                }
+                ?.let { (label, until) -> Triple(label, until, until) }
+            throw IllegalStateException(
+                ProviderExhaustion.message(
+                    tried = tried,
+                    soonestLabel = soonest?.first,
+                    soonestRecoveryEpochMs = soonest?.second,
+                    nowEpochMs = now,
+                    downLabels = down
+                ),
+                lastFailure
             )
         }
 
@@ -433,7 +560,7 @@ class CompressionService(
             handoffBriefText = validatedBrief,
             chunkCount = effectiveChunks.size,
             usedMapReduce = usedMapReduce,
-            compressionModeLabel = "external-api",
+            compressionModeLabel = externalApiLabel(answeredByLabel),
             estimatedInputTokens = estimatedInputTokens,
             estimatedOutputTokens = estimateTokenCount(validatedBrief),
             retentionScorePercent = localMetrics,
@@ -512,6 +639,10 @@ class CompressionService(
                 }
                 throw e
             } catch (e: ContextOverflowException) {
+                throw e
+            } catch (e: QuotaExhaustedException) {
+                // A finished quota does not come back in 350 ms. The caller decides whether another provider
+                // can answer; retrying this one would spend three requests to learn the same thing.
                 throw e
             } catch (e: HttpRetryableException) {
                 lastError = e
@@ -615,8 +746,16 @@ class CompressionService(
                 if (response.code == 400 && !useCompletionTokens && MAX_COMPLETION_TOKENS_HINT_REGEX.containsMatchIn(rawBody)) {
                     throw UnsupportedMaxTokensException(msg)
                 }
+                if (response.code == 402 || response.code == 403) {
+                    throw QuotaExhaustedException(msg, response.code)
+                }
                 if (response.code == 408 || response.code == 429 || response.code >= 500) {
-                    throw HttpRetryableException(msg, parseRetryAfterMs(response.header("Retry-After")))
+                    throw HttpRetryableException(
+                        msg,
+                        parseRetryAfterMs(response.header("Retry-After")),
+                        response.code,
+                        parseRetryAfterScheduleMs(response.header("Retry-After"))
+                    )
                 }
                 throw IOException(msg)
             }
@@ -700,8 +839,16 @@ class CompressionService(
                 if (isContextOverflowHttpError(response.code, rawBody)) {
                     throw ContextOverflowException(msg)
                 }
+                if (response.code == 402 || response.code == 403) {
+                    throw QuotaExhaustedException(msg, response.code)
+                }
                 if (response.code == 408 || response.code == 429 || response.code >= 500) {
-                    throw HttpRetryableException(msg, parseRetryAfterMs(response.header("Retry-After")))
+                    throw HttpRetryableException(
+                        msg,
+                        parseRetryAfterMs(response.header("Retry-After")),
+                        response.code,
+                        parseRetryAfterScheduleMs(response.header("Retry-After"))
+                    )
                 }
                 throw IOException(msg)
             }
@@ -727,7 +874,28 @@ class CompressionService(
 
     private class HttpRetryableException(
         message: String,
-        val retryAfterMs: Long? = null
+        /** How long to wait before trying the same provider again inside this request. Clamped to 10 s. */
+        val retryAfterMs: Long? = null,
+        /** The upstream status, so the caller can tell "slow down" from "this key is finished". */
+        val status: Int? = null,
+        /**
+         * What the provider actually said, as a schedule rather than a pause (r162).
+         *
+         * One number cannot serve both: the retry loop wants a short pause it can wait out, and the status screen
+         * wants the provider's own answer, which may be an hour. Sharing the clamped value made the screen say
+         * "again in under a minute" for a provider that had said two minutes.
+         */
+        val retryAfterScheduleMs: Long? = null
+    ) : IOException(message)
+
+    /**
+     * The provider refused for a reason that will not change by asking again with the same key: 402 and 403
+     * are how the free tiers report an exhausted quota. r157 fails over to the next endpoint on this, where
+     * before it surfaced as a plain IOException and ended the request.
+     */
+    private class QuotaExhaustedException(
+        message: String,
+        val status: Int
     ) : IOException(message)
 
     private class ContextOverflowException(message: String) : IOException(message)
@@ -735,6 +903,20 @@ class CompressionService(
     private class UnsupportedMaxTokensException(message: String) : IOException(message)
 
     companion object {
+        /**
+         * The label a finished summary reports: the mode, and the provider that answered when it is known.
+         *
+         * The snackbar reads "Saved 5-section summary (file) · external-api (Groq) succeeded", which is the one
+         * place a user learns which free tier their summary came from after a failover. Long labels are cut,
+         * because a base URL with no matching preset would otherwise fill the line.
+         */
+        fun externalApiLabel(answeredBy: String?): String {
+            val label = answeredBy?.trim().orEmpty()
+            if (label.isEmpty()) return "external-api"
+            val shown = if (label.length > 32) label.take(31) + "…" else label
+            return "external-api (" + shown + ")"
+        }
+
         /**
          * The measurement as a suffix for a sentence that is already being shown, or empty when there is
          * nothing to say. One function because three snackbars now carry this line, and a rule written at
@@ -899,6 +1081,17 @@ Do not omit concrete code, endpoints, schemas, decisions, or constraints."""
         private fun isContextOverflowHttpError(code: Int, rawBody: String): Boolean {
             if (code == 413) return true
             return code == 400 && CONTEXT_OVERFLOW_REGEX.containsMatchIn(rawBody)
+        }
+
+        /**
+         * The provider's own Retry-After, as a schedule: seconds to milliseconds, bounded so a nonsense header
+         * cannot park a provider for a decade. Kept separate from [parseRetryAfterMs], which is a pause inside one
+         * request and clamps to ten seconds because waiting longer than that mid-request is worse than failing.
+         */
+        private fun parseRetryAfterScheduleMs(headerValue: String?): Long? {
+            val seconds = headerValue?.trim()?.toLongOrNull() ?: return null
+            if (seconds <= 0L) return null
+            return (seconds * 1_000L).coerceIn(1_000L, 86_400_000L)
         }
 
         private fun parseRetryAfterMs(headerValue: String?): Long? {

@@ -107,7 +107,18 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val sessionStateRepository = SessionStateRepository(application.applicationContext)
     private val userAgentExceptionsRepository =
         UserAgentExceptionsRepository(application.applicationContext)
-    private val compressionService = CompressionService()
+    /** What the app has learned about each provider by being refused by it (r158). */
+    private val providerCooldowns = com.multiai.browser.data.settings.ProviderCooldowns(
+        java.io.File(application.filesDir, "provider-cooldowns.tsv")
+    )
+
+    private val compressionService = CompressionService(
+        onProviderRefused = { baseUrl, status, retryAfterMs ->
+            providerCooldowns.record(baseUrl, status, retryAfterMs)
+        },
+        onProviderAnswered = { baseUrl -> providerCooldowns.recordSuccess(baseUrl) },
+        providerCooldowns = providerCooldowns
+    )
     private val database = BrowserDatabase.getInstance(application)
     private val transcriptDao = database.chatTranscriptDao()
     private val topicDao = database.topicDao()
@@ -143,6 +154,25 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         listener = this,
         userAgentExceptions = userAgentExceptionsRepository
     )
+
+    /**
+     * r169: the sites dark mode must not touch, and the store behind them. Assigned here rather than inside the
+     * pool so the pool keeps knowing nothing about preferences.
+     */
+    private val darkSiteOverrides = com.multiai.browser.webview.DarkSiteOverrides(
+        com.multiai.browser.data.settings.DarkSitePreferences(application)
+    ).also { overrides -> webViewPool.darkSiteOverrides = overrides }
+
+    /**
+     * r170: the excluded hosts, as state.
+     *
+     * r169 exposed `isActiveSiteKeptLight()` as a plain function read during composition. Nothing about it was
+     * observable, so pressing the toggle wrote the preference and re-injected the page while the button's icon
+     * stayed on the old value until some unrelated state change happened to recompose the bar — a control that
+     * says one thing and does another. The set is the state now.
+     */
+    private val _keptLightHosts = MutableStateFlow(darkSiteOverrides.hosts())
+    val keptLightHosts: StateFlow<Set<String>> = _keptLightHosts.asStateFlow()
 
     val compressionSettings: StateFlow<CompressionSettings> = settingsRepository.settings
 
@@ -630,6 +660,31 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _snackbarEvents.tryEmit(
             if (nextDesktop) "${active.customLabel}: Desktop User-Agent enabled"
             else "${active.customLabel}: Mobile User-Agent restored"
+        )
+    }
+
+    /** The active page's host, or null for a page with no site (about:, data:). */
+    fun activeSiteHost(): String? =
+        com.multiai.browser.webview.DarkSiteOverrides.hostOf(_uiState.value.activeTab.currentUrl)
+
+    /**
+     * Excludes the active site from forced dark mode, or brings it back.
+     *
+     * The page has to be re-injected for the change to show: the filter is applied when a page finishes
+     * loading, so flipping the setting without reapplying would look like nothing happened until a reload.
+     */
+    fun toggleActiveSiteKeptLight() {
+        val active = _uiState.value.activeTab
+        val host = com.multiai.browser.webview.DarkSiteOverrides.hostOf(active.currentUrl)
+        if (host == null) {
+            _snackbarEvents.tryEmit("This page has no site to exclude")
+            return
+        }
+        val nowExcluded = !darkSiteOverrides.isExcluded(active.currentUrl)
+        _keptLightHosts.value = darkSiteOverrides.setExcluded(active.currentUrl, nowExcluded)
+        webViewPool.syncDarkModeSettings()
+        _snackbarEvents.tryEmit(
+            if (nowExcluded) "$host will stay light in dark mode" else "$host follows dark mode again"
         )
     }
 
@@ -2068,6 +2123,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             getApplication<Application>().filesDir,
             "transcripts/transcript_" + timestampMs + ".md"
         ).absolutePath
+        // A capture left running on another tab is not abandoned mid-write (r152). The bridge holds a 64 KB
+        // buffered writer, so a session nobody closes keeps its last turns in memory and the spool file on
+        // disk is short — and assembly reads the file, not the buffer. Closing it flushes what was captured
+        // and leaves the spool readable; the caller has already moved to this tab, so the old capture cannot
+        // be finished and the file stays as evidence rather than being deleted.
+        manualCaptureSession?.takeIf { it.tabId != tabId }?.let { previous ->
+            withContext(Dispatchers.IO) { transcriptStreamBridge.closeSession(previous.sessionId) }
+            manualCaptureSession = null
+        }
         withContext(Dispatchers.IO) {
             transcriptStreamBridge.startSession(sessionId, destPath)
         }
@@ -2584,6 +2648,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 val briefExport = withContext(Dispatchers.IO) {
                     transcriptExporter.exportHandoffBrief(
                         handoffBriefContent = compressionResult.handoffBriefText,
+                        // r165: the file records which provider produced it, so the answer outlives the snackbar.
+                        modeLabel = compressionResult.compressionModeLabel,
                         timestampMs = timestampMs,
                         publishToDownloads = false
                     )

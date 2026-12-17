@@ -144,6 +144,16 @@ class WebViewPool(
     private val isolatedProfileTabs = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private var activeSlotId: String? = null
     private var darkModeEnabled: Boolean = true
+
+    /**
+     * r168: sites the user has told the app to leave alone. Null until the app wires storage, in which case no
+     * site is excluded and behaviour is exactly as before.
+     */
+    var darkSiteOverrides: DarkSiteOverrides? = null
+
+    /** Dark mode for this URL: the setting, minus the sites the user excluded. */
+    private fun darkModeEnabledFor(url: String?): Boolean =
+        darkModeEnabled && darkSiteOverrides?.isExcluded(url) != true
     private var googleUaSpoofEnabled: Boolean = true
 
     init {
@@ -539,29 +549,31 @@ class WebViewPool(
     }
 
     private fun applyDarkModeSettings(webView: WebView, enabled: Boolean) {
+        val mechanisms = DarkModeStrategy.forEnabled(enabled)
         webView.setBackgroundColor(if (enabled) DARK_SURFACE_COLOR else Color.WHITE)
+        // r167: the WebView's own darkening stays off. It repaints a light page dark without changing the
+        // computed styles, so the injected filter would then measure "white", invert an already-dark page and
+        // hand the user a light page in dark mode. See DarkModeStrategy.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            webView.isForceDarkAllowed = enabled
+            webView.isForceDarkAllowed = mechanisms.webViewForceDark
         }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
-            WebSettingsCompat.setAlgorithmicDarkeningAllowed(webView.settings, enabled)
+            WebSettingsCompat.setAlgorithmicDarkeningAllowed(webView.settings, mechanisms.webViewForceDark)
         }
         @Suppress("DEPRECATION")
         if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)) {
             WebSettingsCompat.setForceDark(
                 webView.settings,
-                if (enabled) WebSettingsCompat.FORCE_DARK_ON else WebSettingsCompat.FORCE_DARK_OFF
+                if (mechanisms.webViewForceDark) WebSettingsCompat.FORCE_DARK_ON else WebSettingsCompat.FORCE_DARK_OFF
             )
         }
         @Suppress("DEPRECATION")
         if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK_STRATEGY)) {
             WebSettingsCompat.setForceDarkStrategy(
                 webView.settings,
-                if (enabled) {
-                    WebSettingsCompat.DARK_STRATEGY_PREFER_WEB_THEME_OVER_USER_AGENT_DARKENING
-                } else {
-                    WebSettingsCompat.DARK_STRATEGY_WEB_THEME_DARKENING_ONLY
-                }
+                // Web-theme-only: a page that ships its own dark theme is left to it, which is the same
+                // division of labour the filter uses.
+                WebSettingsCompat.DARK_STRATEGY_WEB_THEME_DARKENING_ONLY
             )
         }
     }
@@ -811,7 +823,9 @@ class WebViewPool(
         val activeId = activeSlotId
         instances.forEach { (tabId, webView) ->
             webView.resumeTimers()
-            applyDarkModeSettings(webView, darkModeEnabled)
+            // r171: per URL, not per setting. An excluded site is a light page, and a light page on a dark
+            // backdrop shows that backdrop while it loads and around any content shorter than the screen.
+            applyDarkModeSettings(webView, darkModeEnabledFor(webView.url))
             if (activeId == null || tabId == activeId) {
                 pausedTabIds.remove(tabId)
                 webView.onResume()
@@ -1017,7 +1031,7 @@ class WebViewPool(
             // optimised mobile builds instead of fallback / desktop markup.
             userAgentString = resolvedUa
         }
-        applyDarkModeSettings(webView, darkModeEnabled)
+        applyDarkModeSettings(webView, darkModeEnabledFor(webView.url))
     }
 
     /**
@@ -1198,7 +1212,7 @@ class WebViewPool(
 
                 if (scheme == "https") {
                     if (view != null && request.isForMainFrame) {
-                        applyDarkModeSettings(view, darkModeEnabled)
+                        applyDarkModeSettings(view, darkModeEnabledFor(request.url.toString()))
                     }
                     return false
                 }
@@ -1453,7 +1467,7 @@ class WebViewPool(
                 // The IntersectionObserver hook is no longer installed on every page. The hydration
                 // script installs it when an extraction starts and it is removed when it ends, so a
                 // page that is only being read or scrolled is left alone.
-                wv.evaluateJavascript(buildDarkModeInjectionScript(darkModeEnabled), null)
+                wv.evaluateJavascript(buildDarkModeInjectionScript(darkModeEnabledFor(url)), null)
                 wv.evaluateJavascript(observerScript, null)
                 wv.evaluateJavascript(KEYBOARD_FOCUS_SCROLL_SCRIPT, null)
                 wv.evaluateJavascript(buildDraftGuardianScript(tabId), null)
@@ -1641,13 +1655,13 @@ class WebViewPool(
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 val wv = view ?: return
                 if (closedPopups.contains(wv)) return
-                wv.evaluateJavascript(buildDarkModeInjectionScript(darkModeEnabled), null)
+                wv.evaluateJavascript(buildDarkModeInjectionScript(darkModeEnabledFor(url)), null)
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 val wv = view ?: return
                 if (closedPopups.contains(wv)) return
-                wv.evaluateJavascript(buildDarkModeInjectionScript(darkModeEnabled), null)
+                wv.evaluateJavascript(buildDarkModeInjectionScript(darkModeEnabledFor(url)), null)
                 val presetDomains = SessionIsolationManager.domainsForPreset(preset.homeUrl)
                 val currentProviderOwner = sessionIsolationManager.getProviderCookieOwner(presetDomains)
                 if (SessionIsolationManager.maySnapshotSlotCookies(tabId, currentProviderOwner)) {
@@ -2121,7 +2135,7 @@ class WebViewPool(
                         // third-party site, several of which sync that value server-side.
                       } catch (_) {}
                     })();
-                """.trimIndent()
+                """.trimIndent() + "\n" + ForcedDarkPages.applyScript()
             } else {
                 """
                     (function() {
@@ -2147,7 +2161,7 @@ class WebViewPool(
                         }
                       } catch (_) {}
                     })();
-                """.trimIndent()
+                """.trimIndent() + "\n" + ForcedDarkPages.teardownScript()
             }
         }
 

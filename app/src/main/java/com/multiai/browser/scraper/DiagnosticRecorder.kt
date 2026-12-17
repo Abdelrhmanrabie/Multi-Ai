@@ -35,6 +35,13 @@ object DiagnosticRecorder {
     private val logBuffer = ConcurrentLinkedQueue<String>()
     private val logBufferSize = AtomicInteger(0)
     private const val MAX_LOG_ENTRIES = 2000
+
+    /**
+     * Entries that fell off the front of the buffer. The cap has always been silent (r153): the text log
+     * simply began mid-session, so a reader could not tell a short session from a truncated one — the same
+     * defect r141 fixed for the `.har`, in the other artifact.
+     */
+    private val droppedEntries = AtomicInteger(0)
     private var sessionStartTime: Long = 0
     private var currentSessionFile: String? = null
     
@@ -47,6 +54,7 @@ object DiagnosticRecorder {
         sessionStartTime = System.currentTimeMillis()
         logBuffer.clear()
         logBufferSize.set(0)
+        droppedEntries.set(0)
         // r150: the HTTP buffer is cleared with the text buffer, because the two are written as one
         // artifact. `HarRecorder` is a process-lifetime singleton and nothing called `clear()`, so a
         // recording that started at 14:00 wrote a `.har` holding every call since the app launched — and
@@ -113,6 +121,7 @@ object DiagnosticRecorder {
         while (logBufferSize.get() >= MAX_LOG_ENTRIES) {
             logBuffer.poll()
             logBufferSize.decrementAndGet()
+            droppedEntries.incrementAndGet()
         }
 
         // SimpleDateFormat is not thread safe and the crash handler runs on another thread.
@@ -233,6 +242,7 @@ object DiagnosticRecorder {
                 }
 
                 val content = buildString {
+                    append(entryCapNote(droppedEntries.get()))
                     append(logBuffer.joinToString(""))
                     append("\n\n========== APP PROCESS LOGCAT ==========\n\n")
 
@@ -279,6 +289,22 @@ object DiagnosticRecorder {
             }
         }
     }
+
+    /**
+     * The line that says this log was capped, or empty when it was not.
+     *
+     * Extracted so it can be tested without a Context, like [httpCallsSection]: a note nobody can assert on is
+     * a note that disappears in the next refactor, and this one exists because the absence of a note is
+     * indistinguishable from a complete log.
+     */
+    internal fun entryCapNote(dropped: Int): String =
+        if (dropped <= 0) {
+            ""
+        } else {
+            "========== TRUNCATED LOG ==========\n\n" +
+                dropped + " earlier entries were dropped: this log keeps the newest " + MAX_LOG_ENTRIES +
+                ". Anything before the first timestamp below happened and is not in this file.\n\n"
+        }
 
     /** What happened to the `.har` beside this log. */
     internal enum class HarStatus { WRITTEN, NO_CALLS, WRITE_FAILED }

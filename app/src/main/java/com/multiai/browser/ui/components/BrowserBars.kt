@@ -32,7 +32,9 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DesktopWindows
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Lock
@@ -107,6 +109,8 @@ fun BrowserTopAddressBar(
     onReloadOrStop: () -> Unit,
     onResetHome: () -> Unit,
     onToggleDesktopMode: () -> Unit,
+    isSiteKeptLight: Boolean = false,
+    onToggleSiteKeptLight: (() -> Unit)? = null,
     onToggleLayoutMode: () -> Unit,
     onToggleSettings: () -> Unit,
     onExtractAndTransfer: () -> Unit = {},
@@ -220,6 +224,26 @@ fun BrowserTopAddressBar(
                         tint = if (activeTab.isDesktopMode) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.onSurface
                     )
+                }
+
+                // Keep this site light (r169): the only escape hatch for a page the filter renders badly.
+                if (onToggleSiteKeptLight != null) {
+                    IconButton(
+                        onClick = onToggleSiteKeptLight,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isSiteKeptLight) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                            contentDescription = if (isSiteKeptLight) {
+                                "Follow dark mode on this site"
+                            } else {
+                                "Keep this site light"
+                            },
+                            modifier = Modifier.size(20.dp),
+                            tint = if (isSiteKeptLight) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
 
                 // Reload / Stop

@@ -87,4 +87,18 @@ class DiagnosticLogSectionTest {
         )
         assertEquals("and the drop count starts at zero too", 0L, HarRecorder.droppedCount())
     }
+
+    @Test
+    fun aCappedTextLogSaysItWasCapped() {
+        // r153: the text log keeps the newest 2000 entries and dropping the rest was silent, so a reader could
+        // not tell a short session from a truncated one — the defect r141 fixed for the .har, in the other
+        // artifact.
+        assertEquals("", DiagnosticRecorder.entryCapNote(0))
+        assertEquals("", DiagnosticRecorder.entryCapNote(-1))
+
+        val note = DiagnosticRecorder.entryCapNote(37)
+        assertTrue(note.contains("TRUNCATED LOG"))
+        assertTrue(note.contains("37 earlier entries were dropped"))
+        assertTrue("it says what the reader is missing", note.contains("keeps the newest 2000"))
+    }
 }

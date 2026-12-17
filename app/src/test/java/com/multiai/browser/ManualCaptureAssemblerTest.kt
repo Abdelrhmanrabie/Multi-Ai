@@ -146,4 +146,72 @@ class ManualCaptureAssemblerTest {
         assertEquals(0, result.turnCount)
         assertEquals("", result.markdown)
     }
+
+    @Test
+    fun aPartlyPositionedCaptureIsNotSilentlyInterleaved() {
+        // r151: the fallback was taken only when every position was missing. A page that reported positions for
+        // some turns and not others sorted the unknowns to 0, which put them at the top of the export in
+        // capture order — out of order, silently, in the file whose whole job is fidelity.
+        val file = spool(
+            Triple(0, 0, message("user", "no position A")),
+            Triple(120, 1, message("assistant", "position 120")),
+            Triple(40, 2, message("user", "position 40"))
+        )
+        val result = ManualCaptureAssembler.assemble(file, "# Chat\n\n")
+
+        assertTrue("mixed positions are not treated as document order", !result.orderedByPosition)
+        assertEquals(3, result.turnCount)
+        assertTrue(
+            "the file says which rule it used",
+            result.markdown.contains("1 of 3 turn(s) had no page position")
+        )
+        // Capture order, reversed: the last capture is the earliest turn.
+        assertTrue(
+            result.markdown.indexOf("position 40") < result.markdown.indexOf("position 120")
+        )
+        assertTrue(
+            result.markdown.indexOf("position 120") < result.markdown.indexOf("no position A")
+        )
+    }
+
+    @Test
+    fun aFullyPositionedCaptureSaysNothingAboutOrdering() {
+        val file = spool(
+            Triple(40, 0, message("user", "first")),
+            Triple(120, 1, message("assistant", "second"))
+        )
+        val result = ManualCaptureAssembler.assemble(file, "# Chat\n\n")
+        assertTrue(result.orderedByPosition)
+        assertTrue("no note when the order is known", !result.markdown.contains("had no page position"))
+        assertTrue(result.markdown.indexOf("first") < result.markdown.indexOf("second"))
+    }
+
+    private fun turnJsonFor(text: String): String =
+        """{"role":"user","segments":[{"type":"text","language":"","content":"%s"}]}""".format(text)
+
+
+    @Test
+    fun closingASessionFlushesItEvenWhileAnotherIsOpen() {
+        // r152: the bridge holds a 64 KB buffered writer per session, and assembly reads the file. A session
+        // nobody closes therefore keeps its last turns in memory and the spool on disk is short. Two captures
+        // can be open at once (one per tab), so closing the abandoned one has to flush it while the other keeps
+        // working.
+        val bridge = com.multiai.browser.scraper.TranscriptStreamBridge()
+        val first = folder.newFile("first.md")
+        val second = folder.newFile("second.md")
+        bridge.startSession("s1", first.absolutePath)
+        bridge.startSession("s2", second.absolutePath)
+
+        bridge.onTurn("s1", 1, 10, turnJsonFor("a turn that must reach the disk"))
+        bridge.onTurn("s2", 1, 10, turnJsonFor("second session turn"))
+
+        val closed = bridge.closeSession("s1")
+        assertEquals(1, closed?.turns)
+
+        val onDisk = first.readText()
+        assertTrue("the closed session's turn is on disk, not in a buffer", onDisk.contains("a turn that must reach the disk"))
+        assertTrue("and the other session is untouched", !onDisk.contains("second session turn"))
+
+        bridge.abortSession("s2")
+    }
 }

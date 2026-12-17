@@ -77,15 +77,19 @@ class CompressionServiceTest {
     }
 
     @Test
-    fun compressionSettingsExposesSixQuickPresetsAndDefaultsToWebTabAiWithZeroCookies() {
+    fun compressionSettingsDefaultsToWebTabAiWithZeroCookies() {
         val defaults = CompressionSettings()
         assertEquals(SummarizationMode.WEB_TAB_SUMMARIZER, defaults.summarizationMode)
         assertEquals("deepseek-1", defaults.summarizerTabId)
         assertTrue(defaults.autoContinueSameProvider)
 
+        // r154 replaced the pinned six-item list with a registry that grows: the count and the order are now
+        // asserted in ProviderPresetsTest, where they belong, because a test that names every preset has to be
+        // edited every time a provider is added and teaches nothing when it fails. What stays here is the one
+        // thing this class is about: the keyless mode is still offered, and it is offered last.
         val presets = CompressionSettings.PRESETS
-        assertEquals(6, presets.size)
-        assertEquals(listOf("kilo", "gemini-free", "groq", "openrouter", "nvidia", "web-tab"), presets.map { it.id })
+        assertEquals("web-tab", presets.last().id)
+        assertTrue(presets.any { it.id == "kilo" })
 
         val service = CompressionService()
         val clientField = CompressionService::class.java.getDeclaredField("httpClient")

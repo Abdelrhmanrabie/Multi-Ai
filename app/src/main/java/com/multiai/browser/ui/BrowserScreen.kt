@@ -110,6 +110,7 @@ fun BrowserScreen(
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val keptLightHosts by viewModel.keptLightHosts.collectAsState()
     val compressionSettings by viewModel.compressionSettings.collectAsState()
     val popupWebView by viewModel.popupWebView.collectAsState()
     val activeTab = uiState.activeTab
@@ -209,6 +210,10 @@ fun BrowserScreen(
                             onReloadOrStop = viewModel::reloadOrStopActiveTab,
                             onResetHome = viewModel::resetActiveTabToPresetHome,
                             onToggleDesktopMode = viewModel::toggleDesktopModeActiveTab,
+                            isSiteKeptLight = viewModel.activeSiteHost()?.let { host ->
+                                host in keptLightHosts
+                            } ?: false,
+                            onToggleSiteKeptLight = viewModel::toggleActiveSiteKeptLight,
                             onToggleLayoutMode = viewModel::toggleNavigationLayout,
                             onToggleSettings = viewModel::toggleSettings,
                             onExtractAndTransfer = viewModel::extractAndTransferActiveTab,

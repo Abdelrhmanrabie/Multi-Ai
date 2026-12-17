@@ -22,7 +22,13 @@ object ManualCaptureAssembler {
 
     data class Result(
         val markdown: String,
-        val turnCount: Int
+        val turnCount: Int,
+        /**
+         * Whether the turns are in document order because the page told us where they were. False means the
+         * export is in capture order, which is the best available answer and not the same thing — the file
+         * says so in its own header (r151).
+         */
+        val orderedByPosition: Boolean = true
     )
 
     private val MARKER_LINE = Regex("""^<!--multi-ai-turn pos=(-?\d+) seq=\d+-->\s*$""")
@@ -67,16 +73,29 @@ object ManualCaptureAssembler {
         val captures = readCaptures(spoolFile)
         if (captures.isEmpty()) return Result("", 0)
 
-        // A page that never reported a usable position leaves every capture at 0. Scrolling up
-        // finds the newest turn first, so in that case the capture order is the reverse of the
-        // reading order.
-        val ordered = if (captures.all { it.position == 0 }) captures.reversed()
-        else captures.sortedBy { it.position }
+        // A page that never reported a usable position leaves every capture at 0. Scrolling up finds the
+        // newest turn first, so in that case the capture order is the reverse of the reading order.
+        //
+        // r151: that fallback was only taken when *every* position was missing. A page that reported a
+        // position for some turns and not others sorted the unknowns to 0, which put them at the top of the
+        // document in capture order — silently out of order, in the one artifact whose job is fidelity, and
+        // with a header that said nothing. Mixed is now treated like missing: one rule for the whole export,
+        // and the file says which rule it used.
+        val positionsKnown = captures.count { it.position != 0 }
+        val orderedByPosition = positionsKnown == captures.size
+        val ordered = if (orderedByPosition) captures.sortedBy { it.position } else captures.reversed()
 
         val body = ordered.mapIndexed { index, capture ->
             "### Turn ${index + 1}\n\n" + capture.body
         }.joinToString("\n\n---\n\n")
 
-        return Result((header + body).trimEnd() + "\n", ordered.size)
+        val note = if (orderedByPosition) {
+            ""
+        } else {
+            "> **Note:** " + (captures.size - positionsKnown) + " of " + captures.size +
+                " turn(s) had no page position, so this export is in capture order rather than document " +
+                "order. Treat the sequence with care.\n\n"
+        }
+        return Result((header + note + body).trimEnd() + "\n", ordered.size, orderedByPosition)
     }
 }

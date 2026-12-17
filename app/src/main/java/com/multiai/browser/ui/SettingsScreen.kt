@@ -59,8 +59,10 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import android.widget.Toast
 import com.multiai.browser.data.settings.CompressionSettings
+import com.multiai.browser.data.settings.PresetMenuEntry
 import com.multiai.browser.data.settings.ExtractionMode
 import com.multiai.browser.data.settings.ApiProfile
 import com.multiai.browser.scraper.ConnectionTestResult
@@ -104,6 +106,9 @@ fun SettingsScreen(
     var testingProfiles by remember { mutableStateOf(setOf<String>()) }
     var showProviderMenuFor by remember { mutableStateOf<String?>(null) }
     var showAddProviderMenu by remember { mutableStateOf(false) }
+    // r155: a filter over the provider menu, not a saved setting — it decides what this picker shows, so it
+    // resets with the screen and never changes which profiles run.
+    var freeProvidersOnly by remember { mutableStateOf(false) }
     var chunkSizeText by remember(currentSettings) {
         mutableStateOf(currentSettings.chunkSizeChars.toString())
     }
@@ -115,6 +120,10 @@ fun SettingsScreen(
     }
     var autoContinueSameProvider by remember(currentSettings) {
         mutableStateOf(currentSettings.autoContinueSameProvider)
+    }
+    // r156: a promise about money, so it is a saved setting and not a filter like the picker's.
+    var freeOnlyMode by remember(currentSettings) {
+        mutableStateOf(currentSettings.freeOnlyMode)
     }
     var extractionMode by remember(currentSettings) {
         mutableStateOf(currentSettings.extractionMode)
@@ -426,6 +435,100 @@ fun SettingsScreen(
 
             HorizontalDivider()
 
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "Free-only mode",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Refuses to send a request to a provider that is not free. Local models on this device always count as free.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = freeOnlyMode,
+                    onCheckedChange = { freeOnlyMode = it }
+                )
+            }
+
+            HorizontalDivider()
+
+            Text(
+                text = "Provider status",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = "What the app has learned by being refused. A provider that is out of quota or rate limited is skipped until it is due back.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            run {
+                val context = LocalContext.current
+                val cooldowns = remember {
+                    com.multiai.browser.data.settings.ProviderCooldowns(
+                        java.io.File(context.filesDir, "provider-cooldowns.tsv")
+                    )
+                }
+                // Read once when the screen opens: a cooldown changes only when a request fails, and the
+                // screen is not where that happens.
+                val readAt = remember { System.currentTimeMillis() }
+                val endpoints = remember(currentSettings) {
+                    CompressionSettings.failoverChain(currentSettings)
+                }
+                if (endpoints.isEmpty()) {
+                    Text(
+                        text = "No provider is configured yet.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    // r163: numbered in the order the request will actually walk them, so the screen answers
+                    // "which one is tried first" and not only "which ones are configured".
+                    cooldowns.statusRows(endpoints, readAt).forEach { row ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "${row.position}.",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = row.label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = row.state ?: "ready",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (row.ready) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.error
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
             Text(
                 text = "API Summarization (No Cookies)",
                 style = MaterialTheme.typography.titleMedium,
@@ -440,6 +543,31 @@ fun SettingsScreen(
                 text = "API Profiles · priority order",
                 style = MaterialTheme.typography.labelLarge
             )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "Free providers only",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Shows only providers with a free tier, so you never land on a paid key by mistake.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = freeProvidersOnly,
+                    onCheckedChange = { freeProvidersOnly = it }
+                )
+            }
             Box {
                 OutlinedButton(
                     onClick = { showAddProviderMenu = true },
@@ -449,16 +577,31 @@ fun SettingsScreen(
                     expanded = showAddProviderMenu,
                     onDismissRequest = { showAddProviderMenu = false }
                 ) {
-                    CompressionSettings.PRESETS.forEach { preset ->
-                        DropdownMenuItem(
-                            text = { Text(preset.label) },
-                            onClick = {
-                                if (apiProfiles.size < CompressionSettings.MAX_API_PROFILES) {
-                                    apiProfiles = apiProfiles + ApiProfile.fromPreset(preset)
+                    // r155: the groups and their order come from the settings object, so this menu and any
+                    // future one cannot disagree about which providers are free.
+                    CompressionSettings.addProviderMenu(freeOnly = freeProvidersOnly).forEach { entry ->
+                        when (entry) {
+                            is PresetMenuEntry.Heading -> DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = entry.text,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                },
+                                onClick = {},
+                                enabled = false
+                            )
+                            is PresetMenuEntry.Provider -> DropdownMenuItem(
+                                text = { Text(entry.preset.label) },
+                                onClick = {
+                                    if (apiProfiles.size < CompressionSettings.MAX_API_PROFILES) {
+                                        apiProfiles = apiProfiles + ApiProfile.fromPreset(entry.preset)
+                                    }
+                                    showAddProviderMenu = false
                                 }
-                                showAddProviderMenu = false
-                            }
-                        )
+                            )
+                        }
                     }
                 }
             }
@@ -536,6 +679,20 @@ fun SettingsScreen(
                             OutlinedButton(onClick = { moveProfile(index, index - 1) }, enabled = index > 0) { Text("↑") }
                             OutlinedButton(onClick = { moveProfile(index, index + 1) }, enabled = index < apiProfiles.lastIndex) { Text("↓") }
                             TextButton(onClick = { apiProfiles = apiProfiles.filterNot { it.id == profile.id } }) { Text("Remove") }
+                        }
+
+                        // r155: a provider the user has not keyed yet links to the page that issues the key,
+                        // because "add a profile" without "here is where the key comes from" is where a user
+                        // who is not paying gives up.
+                        val presetForProfile = CompressionSettings.presetById(profile.providerId)
+                        if (presetForProfile != null && presetForProfile.keyUrl.isNotBlank() && profile.apiKey.isBlank()) {
+                            val uriHandler = LocalUriHandler.current
+                            TextButton(onClick = { uriHandler.openUri(presetForProfile.keyUrl) }) {
+                                Text(
+                                    text = if (presetForProfile.freeTier) "Free tier · get a key" else "Get a key",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
                         }
 
                         OutlinedTextField(
@@ -733,6 +890,7 @@ fun SettingsScreen(
                                 chunkSizeChars = parsedChunk,
                                 targetBudgetChars = parsedBudget,
                                 autoContinueSameProvider = autoContinueSameProvider,
+                                freeOnlyMode = freeOnlyMode,
                                 verbatimTailTurns = parsedTailTurns
                             )
                         )

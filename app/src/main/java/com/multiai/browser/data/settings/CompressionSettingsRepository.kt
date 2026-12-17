@@ -70,7 +70,17 @@ data class CompressionProviderPreset(
     val summarizationMode: SummarizationMode,
     val providerFormat: LlmProviderFormat = LlmProviderFormat.OPENAI_COMPATIBLE,
     val baseUrl: String = "",
-    val modelName: String = ""
+    val modelName: String = "",
+    /**
+     * Whether the provider offers a free tier a user can start on without paying.
+     *
+     * Data rather than a list of ids in code, because r154's direction is "free-tier providers first" and the
+     * screen that enforces it (free-only mode) has to ask the same question the picker does. A list in two
+     * places is a list that disagrees with itself, which is what every round in this file has been about.
+     */
+    val freeTier: Boolean = false,
+    /** Where the user gets a key, shown next to the field. Empty for the keyless web-tab mode. */
+    val keyUrl: String = ""
 )
 
 data class ApiProfile(
@@ -96,6 +106,33 @@ data class ApiProfile(
     }
 }
 
+/**
+ * One row of the "Add API Profile" menu: either a heading, or a provider a user can pick.
+ *
+ * Top level rather than inside [CompressionSettings]'s companion: a classifier nested in a companion object is
+ * not reachable through the outer class name, and every caller of [CompressionSettings.addProviderMenu] needs
+ * to name these two branches.
+ */
+/**
+ * One place a summarization request can be sent, as the failover chain sees it.
+ *
+ * r157: the app has always sent every request to the one endpoint saved in settings, while the profile list
+ * held up to 24 more. A provider that ran out of free quota therefore ended the request, with the next free
+ * provider already configured and never tried.
+ */
+data class ProviderEndpoint(
+    val label: String,
+    val baseUrl: String,
+    val apiKey: String,
+    val modelName: String,
+    val providerFormat: LlmProviderFormat
+)
+
+sealed interface PresetMenuEntry {
+    data class Heading(val text: String) : PresetMenuEntry
+    data class Provider(val preset: CompressionProviderPreset) : PresetMenuEntry
+}
+
 data class CompressionSettings(
     val summarizationMode: SummarizationMode = SummarizationMode.WEB_TAB_SUMMARIZER,
     val summarizerTabId: String = DEFAULT_SUMMARIZER_TAB_ID,
@@ -107,6 +144,8 @@ data class CompressionSettings(
     val chunkSizeChars: Int = DEFAULT_CHUNK_SIZE_CHARS,
     val targetBudgetChars: Int = DEFAULT_TARGET_BUDGET_CHARS,
     val autoContinueSameProvider: Boolean = true,
+    /** r156: when on, a request to a provider that is not free is refused before it is sent. */
+    val freeOnlyMode: Boolean = false,
     val verbatimTailTurns: Int = DEFAULT_VERBATIM_TAIL_TURNS,
     val apiProfiles: List<ApiProfile> = emptyList()
 ) {
@@ -121,28 +160,23 @@ data class CompressionSettings(
         const val DEFAULT_VERBATIM_TAIL_TURNS = 6
         const val MIN_VERBATIM_TAIL_TURNS = 2
         const val MAX_VERBATIM_TAIL_TURNS = 12
-        const val MAX_API_PROFILES = 10
+        const val MAX_API_PROFILES = 24
 
         fun presetById(id: String): CompressionProviderPreset? {
             return PRESETS.firstOrNull { it.id == id }
         }
 
         val PRESETS = listOf(
-            CompressionProviderPreset(
-                id = "kilo",
-                label = "Kilo AI",
-                summarizationMode = SummarizationMode.EXTERNAL_API,
-                providerFormat = LlmProviderFormat.OPENAI_COMPATIBLE,
-                baseUrl = "https://api.kilo.ai/api/gateway",
-                modelName = "kilo/auto"
-            ),
+            // ---- free tier first: a user who will not pay starts here ------------------------------
             CompressionProviderPreset(
                 id = "gemini-free",
                 label = "Google Gemini Free API",
                 summarizationMode = SummarizationMode.EXTERNAL_API,
                 providerFormat = LlmProviderFormat.OPENAI_COMPATIBLE,
                 baseUrl = "https://generativelanguage.googleapis.com/v1beta/openai",
-                modelName = "gemini-2.5-flash"
+                modelName = "gemini-2.5-flash",
+                freeTier = true,
+                keyUrl = "https://aistudio.google.com/apikey"
             ),
             CompressionProviderPreset(
                 id = "groq",
@@ -150,7 +184,19 @@ data class CompressionSettings(
                 summarizationMode = SummarizationMode.EXTERNAL_API,
                 providerFormat = LlmProviderFormat.OPENAI_COMPATIBLE,
                 baseUrl = "https://api.groq.com/openai/v1",
-                modelName = "llama-3.3-70b-versatile"
+                modelName = "llama-3.3-70b-versatile",
+                freeTier = true,
+                keyUrl = "https://console.groq.com/keys"
+            ),
+            CompressionProviderPreset(
+                id = "cerebras",
+                label = "Cerebras (free tier)",
+                summarizationMode = SummarizationMode.EXTERNAL_API,
+                providerFormat = LlmProviderFormat.OPENAI_COMPATIBLE,
+                baseUrl = "https://api.cerebras.ai/v1",
+                modelName = "llama-3.3-70b",
+                freeTier = true,
+                keyUrl = "https://cloud.cerebras.ai/"
             ),
             CompressionProviderPreset(
                 id = "openrouter",
@@ -158,7 +204,135 @@ data class CompressionSettings(
                 summarizationMode = SummarizationMode.EXTERNAL_API,
                 providerFormat = LlmProviderFormat.OPENAI_COMPATIBLE,
                 baseUrl = "https://openrouter.ai/api/v1",
-                modelName = "deepseek/deepseek-r1:free"
+                modelName = "deepseek/deepseek-r1:free",
+                freeTier = true,
+                keyUrl = "https://openrouter.ai/keys"
+            ),
+            CompressionProviderPreset(
+                id = "mistral",
+                label = "Mistral (free tier)",
+                summarizationMode = SummarizationMode.EXTERNAL_API,
+                providerFormat = LlmProviderFormat.OPENAI_COMPATIBLE,
+                baseUrl = "https://api.mistral.ai/v1",
+                modelName = "mistral-small-latest",
+                freeTier = true,
+                keyUrl = "https://console.mistral.ai/api-keys"
+            ),
+            CompressionProviderPreset(
+                id = "github-models",
+                label = "GitHub Models (free tier)",
+                summarizationMode = SummarizationMode.EXTERNAL_API,
+                providerFormat = LlmProviderFormat.OPENAI_COMPATIBLE,
+                baseUrl = "https://models.github.ai/inference",
+                modelName = "openai/gpt-4o-mini",
+                freeTier = true,
+                keyUrl = "https://github.com/settings/tokens"
+            ),
+            CompressionProviderPreset(
+                id = "sambanova",
+                label = "SambaNova (free tier)",
+                summarizationMode = SummarizationMode.EXTERNAL_API,
+                providerFormat = LlmProviderFormat.OPENAI_COMPATIBLE,
+                baseUrl = "https://api.sambanova.ai/v1",
+                modelName = "Meta-Llama-3.3-70B-Instruct",
+                freeTier = true,
+                keyUrl = "https://cloud.sambanova.ai/apis"
+            ),
+            CompressionProviderPreset(
+                id = "glm",
+                label = "Z.ai GLM (free tier)",
+                summarizationMode = SummarizationMode.EXTERNAL_API,
+                providerFormat = LlmProviderFormat.OPENAI_COMPATIBLE,
+                baseUrl = "https://api.z.ai/api/paas/v4",
+                modelName = "glm-4.5-flash",
+                freeTier = true,
+                keyUrl = "https://z.ai/manage-apikey/apikey-list"
+            ),
+            CompressionProviderPreset(
+                id = "qwen",
+                label = "Qwen / DashScope (free quota)",
+                summarizationMode = SummarizationMode.EXTERNAL_API,
+                providerFormat = LlmProviderFormat.OPENAI_COMPATIBLE,
+                baseUrl = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+                modelName = "qwen-plus",
+                freeTier = true,
+                keyUrl = "https://bailian.console.alibabacloud.com/"
+            ),
+            CompressionProviderPreset(
+                id = "together-free",
+                label = "Together AI (free models)",
+                summarizationMode = SummarizationMode.EXTERNAL_API,
+                providerFormat = LlmProviderFormat.OPENAI_COMPATIBLE,
+                baseUrl = "https://api.together.xyz/v1",
+                modelName = "meta-llama/Llama-3.3-70B-Instruct-Turbo-Free",
+                freeTier = true,
+                keyUrl = "https://api.together.ai/settings/api-keys"
+            ),
+            CompressionProviderPreset(
+                id = "ollama",
+                label = "Ollama on this device (free)",
+                summarizationMode = SummarizationMode.EXTERNAL_API,
+                providerFormat = LlmProviderFormat.OPENAI_COMPATIBLE,
+                baseUrl = "http://127.0.0.1:11434/v1",
+                modelName = "llama3.2",
+                freeTier = true,
+                keyUrl = "https://ollama.com/download"
+            ),
+            CompressionProviderPreset(
+                id = "lmstudio",
+                label = "LM Studio on your network (free)",
+                summarizationMode = SummarizationMode.EXTERNAL_API,
+                providerFormat = LlmProviderFormat.OPENAI_COMPATIBLE,
+                baseUrl = "http://127.0.0.1:1234/v1",
+                modelName = "local-model",
+                freeTier = true,
+                keyUrl = "https://lmstudio.ai/"
+            ),
+            // ---- paid -------------------------------------------------------------------------------
+            CompressionProviderPreset(
+                id = "kilo",
+                label = "Kilo AI",
+                summarizationMode = SummarizationMode.EXTERNAL_API,
+                providerFormat = LlmProviderFormat.OPENAI_COMPATIBLE,
+                baseUrl = "https://api.kilo.ai/api/gateway",
+                modelName = "kilo/auto",
+                keyUrl = "https://kilo.ai/"
+            ),
+            CompressionProviderPreset(
+                id = "openai",
+                label = "OpenAI",
+                summarizationMode = SummarizationMode.EXTERNAL_API,
+                providerFormat = LlmProviderFormat.OPENAI_COMPATIBLE,
+                baseUrl = "https://api.openai.com/v1",
+                modelName = "gpt-4o-mini",
+                keyUrl = "https://platform.openai.com/api-keys"
+            ),
+            CompressionProviderPreset(
+                id = "anthropic",
+                label = "Anthropic",
+                summarizationMode = SummarizationMode.EXTERNAL_API,
+                providerFormat = LlmProviderFormat.OPENAI_COMPATIBLE,
+                baseUrl = "https://api.anthropic.com/v1",
+                modelName = "claude-3-5-haiku-latest",
+                keyUrl = "https://console.anthropic.com/settings/keys"
+            ),
+            CompressionProviderPreset(
+                id = "deepseek",
+                label = "DeepSeek",
+                summarizationMode = SummarizationMode.EXTERNAL_API,
+                providerFormat = LlmProviderFormat.OPENAI_COMPATIBLE,
+                baseUrl = "https://api.deepseek.com/v1",
+                modelName = "deepseek-chat",
+                keyUrl = "https://platform.deepseek.com/api_keys"
+            ),
+            CompressionProviderPreset(
+                id = "xai",
+                label = "xAI Grok",
+                summarizationMode = SummarizationMode.EXTERNAL_API,
+                providerFormat = LlmProviderFormat.OPENAI_COMPATIBLE,
+                baseUrl = "https://api.x.ai/v1",
+                modelName = "grok-3-mini",
+                keyUrl = "https://console.x.ai/"
             ),
             CompressionProviderPreset(
                 id = "nvidia",
@@ -166,14 +340,164 @@ data class CompressionSettings(
                 summarizationMode = SummarizationMode.EXTERNAL_API,
                 providerFormat = LlmProviderFormat.OPENAI_COMPATIBLE,
                 baseUrl = "https://integrate.api.nvidia.com/v1",
-                modelName = "meta/llama-3.1-70b-instruct"
+                modelName = "meta/llama-3.1-70b-instruct",
+                keyUrl = "https://build.nvidia.com/"
             ),
+            CompressionProviderPreset(
+                id = "perplexity",
+                label = "Perplexity",
+                summarizationMode = SummarizationMode.EXTERNAL_API,
+                providerFormat = LlmProviderFormat.OPENAI_COMPATIBLE,
+                baseUrl = "https://api.perplexity.ai",
+                modelName = "sonar",
+                keyUrl = "https://www.perplexity.ai/settings/api"
+            ),
+            CompressionProviderPreset(
+                id = "moonshot",
+                label = "Moonshot Kimi",
+                summarizationMode = SummarizationMode.EXTERNAL_API,
+                providerFormat = LlmProviderFormat.OPENAI_COMPATIBLE,
+                baseUrl = "https://api.moonshot.ai/v1",
+                modelName = "moonshot-v1-8k",
+                keyUrl = "https://platform.moonshot.ai/console/api-keys"
+            ),
+            CompressionProviderPreset(
+                id = "deepinfra",
+                label = "DeepInfra",
+                summarizationMode = SummarizationMode.EXTERNAL_API,
+                providerFormat = LlmProviderFormat.OPENAI_COMPATIBLE,
+                baseUrl = "https://api.deepinfra.com/v1/openai",
+                modelName = "meta-llama/Llama-3.3-70B-Instruct",
+                keyUrl = "https://deepinfra.com/dash/api_keys"
+            ),
+            CompressionProviderPreset(
+                id = "fireworks",
+                label = "Fireworks AI",
+                summarizationMode = SummarizationMode.EXTERNAL_API,
+                providerFormat = LlmProviderFormat.OPENAI_COMPATIBLE,
+                baseUrl = "https://api.fireworks.ai/inference/v1",
+                modelName = "accounts/fireworks/models/llama-v3p3-70b-instruct",
+                keyUrl = "https://fireworks.ai/account/api-keys"
+            ),
+            CompressionProviderPreset(
+                id = "cohere",
+                label = "Cohere",
+                summarizationMode = SummarizationMode.EXTERNAL_API,
+                providerFormat = LlmProviderFormat.OPENAI_COMPATIBLE,
+                baseUrl = "https://api.cohere.ai/compatibility/v1",
+                modelName = "command-r-plus-08-2024",
+                keyUrl = "https://dashboard.cohere.com/api-keys"
+            ),
+            // ---- keyless ---------------------------------------------------------------------------
             CompressionProviderPreset(
                 id = "web-tab",
                 label = "Cookie-Safe Web-Tab AI",
                 summarizationMode = SummarizationMode.WEB_TAB_SUMMARIZER
             )
         )
+
+        /** The presets a user who will not pay can start on. */
+        val FREE_PRESETS = PRESETS.filter { it.freeTier }
+
+        /**
+         * Why a request to [baseUrl] must not be sent while free-only mode is on, or null when it may be.
+         *
+         * r156: the mode is a promise about money, so it is decided in one place and answered before the
+         * request leaves the app. Three things are allowed: anything on the device or the loopback (Ollama and
+         * LM Studio cost nothing and are the point of the mode), a preset this build marks `freeTier`, and
+         * anything at all when the mode is off. A base URL that matches no preset is refused rather than
+         * allowed, because a custom endpoint is an unknown price and the mode exists to stop the unknown.
+         */
+        fun freeOnlyRefusal(baseUrl: String, freeOnly: Boolean): String? {
+            if (!freeOnly) return null
+            val trimmed = baseUrl.trim().trimEnd('/')
+            // A blank base URL is the more specific error and is reported before this one is asked.
+            if (trimmed.isBlank()) return null
+            val host = runCatching { java.net.URI(trimmed).host.orEmpty() }.getOrDefault("").lowercase()
+            val onDevice = host == "localhost" || host == "127.0.0.1" || host == "::1" ||
+                host == "[::1]" || host.endsWith(".local") || host.endsWith(".localhost")
+            if (onDevice) return null
+            val preset = PRESETS.firstOrNull {
+                it.baseUrl.trim().trimEnd('/').equals(trimmed, ignoreCase = true)
+            }
+            if (preset != null && preset.freeTier) return null
+            val name = preset?.label ?: host.ifBlank { trimmed }
+            return "Free-only mode is on, and " + name + " is not a free provider. Pick a free provider in " +
+                "Settings, or turn free-only mode off to send this request."
+        }
+
+
+        /**
+         * The endpoints a request may be sent to, in the order they will be tried.
+         *
+         * The active endpoint comes first — the one the user is looking at in Settings — then every enabled
+         * profile in priority order. An endpoint is offered once: a profile that repeats the active one adds
+         * nothing, and two profiles on the same base URL and model are the same place to send a request.
+         * Nothing that free-only mode refuses is offered, and a keyed endpoint with no key is skipped rather
+         * than tried and refused (a local one needs no key, so it is kept).
+         */
+        fun failoverChain(settings: CompressionSettings): List<ProviderEndpoint> {
+            val seen = mutableSetOf<String>()
+            fun keyOf(baseUrl: String, model: String) = baseUrl.trim().trimEnd('/').lowercase() + "|" + model.trim().lowercase()
+            val chain = mutableListOf<ProviderEndpoint>()
+            fun offer(endpoint: ProviderEndpoint) {
+                val base = endpoint.baseUrl.trim()
+                if (base.isBlank()) return
+                if (freeOnlyRefusal(base, settings.freeOnlyMode) != null) return
+                val host = runCatching { java.net.URI(base.trimEnd('/')).host.orEmpty() }.getOrDefault("").lowercase()
+                val local = host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]" ||
+                    host.endsWith(".local") || host.endsWith(".localhost")
+                if (endpoint.apiKey.isBlank() && !local) return
+                if (!seen.add(keyOf(base, endpoint.modelName))) return
+                chain += endpoint
+            }
+            val activePreset = PRESETS.firstOrNull {
+                it.baseUrl.trim().trimEnd('/').equals(settings.baseUrl.trim().trimEnd('/'), ignoreCase = true)
+            }
+            offer(
+                ProviderEndpoint(
+                    label = activePreset?.label ?: settings.baseUrl.trim().trimEnd('/'),
+                    baseUrl = settings.baseUrl,
+                    apiKey = settings.apiKey,
+                    modelName = settings.modelName,
+                    providerFormat = settings.providerFormat
+                )
+            )
+            settings.apiProfiles.filter { it.enabled }.forEach { profile ->
+                val preset = presetById(profile.providerId)
+                offer(
+                    ProviderEndpoint(
+                        label = profile.name.ifBlank { preset?.label ?: profile.baseUrl },
+                        baseUrl = profile.baseUrl,
+                        apiKey = profile.apiKey,
+                        modelName = profile.modelName,
+                        providerFormat = profile.providerFormat
+                    )
+                )
+            }
+            return chain
+        }
+        /**
+         * The menu a user chooses a provider from, grouped by whether they can start on it without paying.
+         *
+         * r155: the free-tier flag added in r154 is only worth having if the screen a user meets first asks it.
+         * The order inside each group is [PRESETS] order, and the keyless web-tab mode stays last in both modes
+         * because it is the one option that needs no key at all, so free-only mode must not hide it.
+         */
+        fun addProviderMenu(freeOnly: Boolean = false): List<PresetMenuEntry> {
+            val free = PRESETS.filter { it.freeTier }
+            val paid = PRESETS.filter { !it.freeTier && it.summarizationMode == SummarizationMode.EXTERNAL_API }
+            val keyless = PRESETS.filter { it.summarizationMode != SummarizationMode.EXTERNAL_API }
+            return buildList {
+                add(PresetMenuEntry.Heading("Free to start \u00b7 no card needed"))
+                free.forEach { add(PresetMenuEntry.Provider(it)) }
+                if (!freeOnly) {
+                    add(PresetMenuEntry.Heading("Paid \u00b7 needs a funded key"))
+                    paid.forEach { add(PresetMenuEntry.Provider(it)) }
+                }
+                keyless.forEach { add(PresetMenuEntry.Provider(it)) }
+            }
+        }
     }
 }
 
@@ -226,6 +550,7 @@ class CompressionSettingsRepository(appContext: Context) {
             .putInt(KEY_CHUNK_SIZE, sanitized.chunkSizeChars)
             .putInt(KEY_TARGET_BUDGET_CHARS, sanitized.targetBudgetChars)
             .putBoolean(KEY_AUTO_CONTINUE_SAME_PROVIDER, sanitized.autoContinueSameProvider)
+            .putBoolean(KEY_FREE_ONLY_MODE, sanitized.freeOnlyMode)
             .putInt(KEY_VERBATIM_TAIL_TURNS, sanitized.verbatimTailTurns)
             .putString(KEY_API_PROFILES, serializeApiProfiles(sanitized.apiProfiles))
             .apply()
@@ -274,6 +599,7 @@ class CompressionSettingsRepository(appContext: Context) {
             CompressionSettings.DEFAULT_TARGET_BUDGET_CHARS
         )
         val autoContinueSameProvider = prefs.getBoolean(KEY_AUTO_CONTINUE_SAME_PROVIDER, true)
+        val freeOnlyMode = prefs.getBoolean(KEY_FREE_ONLY_MODE, false)
         val verbatimTailTurns = prefs.getInt(
             KEY_VERBATIM_TAIL_TURNS,
             CompressionSettings.DEFAULT_VERBATIM_TAIL_TURNS
@@ -292,6 +618,7 @@ class CompressionSettingsRepository(appContext: Context) {
                 chunkSizeChars = chunkSize,
                 targetBudgetChars = targetBudgetChars,
                 autoContinueSameProvider = autoContinueSameProvider,
+                freeOnlyMode = freeOnlyMode,
                 verbatimTailTurns = verbatimTailTurns,
                 apiProfiles = apiProfiles
             )
@@ -411,6 +738,7 @@ class CompressionSettingsRepository(appContext: Context) {
         private const val KEY_CHUNK_SIZE = "chunk_size_chars"
         private const val KEY_TARGET_BUDGET_CHARS = "target_budget_chars"
         private const val KEY_AUTO_CONTINUE_SAME_PROVIDER = "auto_continue_same_provider"
+        private const val KEY_FREE_ONLY_MODE = "free_only_mode"
         private const val KEY_VERBATIM_TAIL_TURNS = "verbatim_tail_turns"
         private const val KEY_API_PROFILES = "api_profiles"
     }
