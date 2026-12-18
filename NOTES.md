@@ -1,3 +1,63 @@
+## r222 — a site with no profile is no longer scraped with ChatGPT's selectors — 2026-12-18
+
+**State:** `assets/scraper_profiles.json` carries a sixth profile, `generic`, and `getProfile` falls back to it
+instead of to `config.profiles.first()`.
+
+**Why:** his report at 13:45 with a Meta AI screenshot: "Manual capture saved nothing: no turns were captured", and
+"غالبا ما عادش بيحفظ الشات لاي مزود اساسا". The measurement on that screen worked (1.2k / 25k chars), so the page was
+readable and the turns were the part that failed. Auditing the profiles explains it: 21 presets, **five** profiles —
+chatgpt, claude, gemini, deepseek, duckai. `getProfile` ended with `?: config.profiles.first()`, which is ChatGPT, so
+every one of the other sixteen sites (Grok, Perplexity, Copilot, Le Chat, Qwen, Kimi, Z.ai, Poe, You, Pi, HuggingChat,
+Cerebras, OpenRouter Chat, Meta AI, Phind, v0) was scraped with `article[data-testid^='conversation-turn-']` and found
+nothing. The same fallback also handed those sites ChatGPT's composer selectors on the injection path.
+
+**Did:**
+
+- `scraper_profiles.json` — a `generic` profile with empty `hostPatterns` (so it can never host-match) and the broadest
+  container patterns real chat UIs agree on: `[data-message-author-role]`, `[data-role='user'|'assistant']`,
+  `[data-testid*='message']`, `article`, `[class*='message']`, `[class*='turn']`, plus matching user/assistant and
+  composer selectors.
+- `getProfile` — the fallback is the generic profile; `profiles.first()` survives only for a config with no generic
+  entry at all.
+
+**Decided:** no per-site profiles written blind. Sixteen sets of selectors invented without opening the pages would be
+exactly the plausible-but-wrong change he told me not to make. The generic profile is a real improvement over ChatGPT's
+selectors on every one of those sites, and a provider that still fails needs its own profile measured from its page.
+
+**Not done:** nothing here was checked against a live page — no network, no device. Whether `article` or
+`[class*='message']` over-matches on a given site is unknown; the extractor's duplicate handling is what absorbs it.
+
+**Verified:** `:app:testDebugUnitTest` (228 tests, 0 failed) and `:app:assembleDebug` succeeded; the JSON parses with
+six profiles.
+
+## r221 — any tab can be closed, and a topic can be deleted — 2026-12-18
+
+**State:** "Close Account Slot" in the overflow menu now appears for every tab except the last one, so a web account he
+added can be removed. The selected topic chip carries an X that deletes that topic, and the X disappears when only one
+topic is left.
+
+**Why:** his message at 13:40, two questions: how to delete the providers added at the bottom, and how to delete a
+topic he made. Both answers were "you cannot". The close action existed but was hidden for every tab whose id ends in
+"-1" — the first slot of each preset, which is every web account he adds — and topic deletion did not exist at all,
+although `TopicDao.deleteById` was already there.
+
+**Did:**
+
+- `BrowserScreen` — `canCloseActiveSlot` is now `orderedTabs.size > 1`; the `-1` exclusion is gone.
+- `BrowserViewModel.deleteTopic` — refuses when one topic is left, otherwise drops it from the state, moves the active
+  topic when the deleted one was active, and deletes the row on IO.
+- `BrowserBars` — `onDeleteTopic` on the topic row, rendered as a trailing X on the selected chip only.
+
+**Decided:** no confirmation dialog. A topic holds a slot and a chat URL, not a conversation — the chats live in the
+provider tabs — so the loss is a bookmark, and a dialog for a bookmark is friction he did not ask for.
+
+**Decided:** the X sits on the selected chip rather than on every chip. One affordance, on the thing he is looking at,
+instead of a row of tiny targets that get tapped by accident while scrolling horizontally.
+
+**Not done:** not verified on a device. The build is the evidence.
+
+**Verified:** `:app:assembleDebug` succeeded.
+
 ## r220 — full review: two real defects found and fixed — 2026-12-18
 
 **State:** a pass over the whole app looking for defects that are certain rather than suspected. Two were, both in code

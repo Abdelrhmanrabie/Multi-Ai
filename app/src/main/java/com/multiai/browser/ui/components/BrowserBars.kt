@@ -5,6 +5,7 @@ package com.multiai.browser.ui.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -543,6 +544,7 @@ fun TopicSwitcherBar(
     longChatThresholdChars: Int = 25_000,
     onSelectTopic: (String) -> Unit,
     onNewTopic: () -> Unit,
+    onDeleteTopic: (String) -> Unit = {},
     onMarkActiveCooldown: () -> Unit = {},
     onClearActiveCooldown: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -573,6 +575,21 @@ fun TopicSwitcherBar(
                                 overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.labelSmall
                             )
+                        },
+                        // r221: the delete affordance sits on the selected chip only, so the row does not
+                        // grow an X per topic, and it disappears when one topic is all that is left.
+                        trailingIcon = if (selected && topics.size > 1) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Delete topic ${topic.title}",
+                                    modifier = Modifier
+                                        .size(14.dp)
+                                        .clickable { onDeleteTopic(topic.topicId) }
+                                )
+                            }
+                        } else {
+                            null
                         }
                     )
                 }

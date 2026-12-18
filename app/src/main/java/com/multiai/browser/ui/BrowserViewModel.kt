@@ -435,6 +435,28 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _snackbarEvents.tryEmit("Created workspace \"$cleanTitle\" on ${resolvedSlot.customLabel}")
     }
 
+    /**
+     * r221: remove a workspace topic.
+     *
+     * The conversations themselves live in the provider tabs and are untouched; what is deleted is the
+     * topic's record of which account slot and which chat URL it was on. One topic always stays, because
+     * the app has no meaningful state without a workspace to show.
+     */
+    fun deleteTopic(topicId: String) {
+        val state = _uiState.value
+        if (state.topics.size <= 1) {
+            _snackbarEvents.tryEmit("لازم يفضل topic واحد على الأقل.")
+            return
+        }
+        val remaining = state.topics.filterNot { it.topicId == topicId }
+        if (remaining.size == state.topics.size) return
+        val nextActive = if (state.activeTopicId == topicId) remaining.first().topicId
+        else state.activeTopicId
+        _uiState.update { it.copy(topics = remaining, activeTopicId = nextActive) }
+        viewModelScope.launch(Dispatchers.IO) { topicDao.deleteById(topicId) }
+        _snackbarEvents.tryEmit("الـtopic اتمسح.")
+    }
+
     fun selectTopic(targetTopicId: String) {
         val currentState = _uiState.value
         if (targetTopicId == currentState.activeTopicId) return

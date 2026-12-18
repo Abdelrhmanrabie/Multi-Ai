@@ -238,7 +238,9 @@ fun BrowserScreen(
                                     nowEpochMs = System.currentTimeMillis()
                                 }
                             },
-                            canCloseActiveSlot = orderedTabs.size > 1 && !activeTab.tabId.endsWith("-1"),
+                            // r221: every tab can be closed except the last one. The old rule also refused the first slot
+                            // of each preset ("-1"), which meant a web account he added could never be removed.
+                            canCloseActiveSlot = orderedTabs.size > 1,
                             onCloseActiveSlot = viewModel::closeActiveAccountSlot,
                             applyStatusBarInset = !uiState.isDiagnosticRecording
                         )
@@ -251,6 +253,7 @@ fun BrowserScreen(
                             longChatThresholdChars = activeThresholdChars,
                             onSelectTopic = viewModel::selectTopic,
                             onNewTopic = viewModel::openNewTopicDialog,
+                            onDeleteTopic = viewModel::deleteTopic,
                             onMarkActiveCooldown = {
                                 viewModel.markActiveTabCooldownFiveHours()
                                 nowEpochMs = System.currentTimeMillis()

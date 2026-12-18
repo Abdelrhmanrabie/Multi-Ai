@@ -4,7 +4,10 @@
     {
       "providerId": "chatgpt",
       "displayName": "ChatGPT",
-      "hostPatterns": ["chatgpt.com", "chat.openai.com"],
+      "hostPatterns": [
+        "chatgpt.com",
+        "chat.openai.com"
+      ],
       "messageTurnSelector": "article[data-testid^='conversation-turn-'], [data-turn-key], [data-message-author-role], [data-turn], [data-chatgpt-search-message-ids]",
       "userMessageSelector": "article[data-testid^='conversation-turn-'] .whitespace-pre-wrap, [data-message-author-role='user'], [data-turn='user'], .bg-user-message",
       "assistantMessageSelector": "article[data-testid^='conversation-turn-'] .markdown, [data-message-author-role='assistant'], [data-turn='assistant']",
@@ -63,7 +66,9 @@
     {
       "providerId": "claude",
       "displayName": "Claude",
-      "hostPatterns": ["claude.ai"],
+      "hostPatterns": [
+        "claude.ai"
+      ],
       "messageTurnSelector": "[data-testid='user-message'], .font-claude-message, .font-claude-response",
       "userMessageSelector": "[data-testid='user-message']",
       "assistantMessageSelector": ".font-claude-message, .font-claude-response",
@@ -116,7 +121,10 @@
     {
       "providerId": "gemini",
       "displayName": "Gemini",
-      "hostPatterns": ["gemini.google.com", "aistudio.google.com"],
+      "hostPatterns": [
+        "gemini.google.com",
+        "aistudio.google.com"
+      ],
       "messageTurnSelector": "user-query, model-response, message-content",
       "userMessageSelector": "user-query",
       "assistantMessageSelector": "model-response message-content, model-response .markdown",
@@ -180,7 +188,10 @@
     {
       "providerId": "deepseek",
       "displayName": "DeepSeek",
-      "hostPatterns": ["chat.deepseek.com", "deepseek.com"],
+      "hostPatterns": [
+        "chat.deepseek.com",
+        "deepseek.com"
+      ],
       "messageTurnSelector": ".fbb737a4, .ds-markdown, .ds-message--user, .ds-message--assistant",
       "userMessageSelector": ".fbb737a4, .ds-message--user",
       "assistantMessageSelector": ".ds-markdown, .ds-message--assistant",
@@ -237,7 +248,9 @@
     {
       "providerId": "duckai",
       "displayName": "Duck.ai",
-      "hostPatterns": ["duck.ai"],
+      "hostPatterns": [
+        "duck.ai"
+      ],
       "messageTurnSelector": "[data-role='user'], [data-role='assistant'], .message-container .message",
       "userMessageSelector": "[data-role='user'], .user-message",
       "assistantMessageSelector": "[data-role='assistant'], .assistant-message",
@@ -283,7 +296,61 @@
         "debounceMs": 450,
         "longChatThresholdChars": 25000
       }
+    },
+    {
+      "providerId": "generic",
+      "displayName": "Any other site",
+      "hostPatterns": [],
+      "messageTurnSelector": "[data-message-author-role], [data-role='user'], [data-role='assistant'], [data-testid*='message'], article, [class*='message'], [class*='turn']",
+      "userMessageSelector": "[data-message-author-role='user'], [data-role='user'], [class*='user-message'], [class*='userMessage']",
+      "assistantMessageSelector": "[data-message-author-role='assistant'], [data-role='assistant'], [class*='assistant-message'], [class*='assistantMessage'], [class*='markdown']",
+      "codeBlockSelector": "pre code, pre",
+      "stripSelectors": [
+        "button",
+        "[aria-hidden='true']",
+        ".code-actions",
+        ".message-actions",
+        ".copy-button",
+        ".regenerate-button",
+        "nav",
+        "footer",
+        "[role='contentinfo']"
+      ],
+      "inputSelectors": [
+        "textarea[placeholder]",
+        "div[contenteditable='true']",
+        "[contenteditable='plaintext-only']",
+        "textarea",
+        "#prompt-textarea",
+        "div.ProseMirror[contenteditable='true']"
+      ],
+      "fileInputSelector": "input[type='file']",
+      "quotaTriggers": {
+        "textPatterns": [
+          "You've reached your limit",
+          "You've reached the current usage cap",
+          "You've reached the message limit",
+          "You've used all your messages",
+          "Message cap reached"
+        ],
+        "transientTextPatterns": [
+          "Something went wrong",
+          "Network error",
+          "Error in message stream",
+          "Server is busy",
+          "Internal server error",
+          "Failed to fetch"
+        ],
+        "bannerSelectors": [
+          "[role='alert']",
+          "[data-testid='rate-limit-banner']",
+          "[data-role='quota-banner']",
+          "button[data-testid='send-button'][disabled][aria-label*='limit' i]"
+        ],
+        "cooldownMs": 30000,
+        "debounceMs": 450,
+        "longChatThresholdChars": 25000
+      }
     }
   ]
 }
-

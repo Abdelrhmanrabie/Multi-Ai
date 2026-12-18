@@ -66,6 +66,9 @@ data class ScraperProfile(
     val versions: List<SelectorVersion> = emptyList()
 ) {
     companion object {
+        /** r222: the profile every site without one of its own is scraped with. */
+        const val GENERIC_PROFILE_ID = "generic"
+
         val DEFAULT_INPUT_SELECTORS = listOf(
             "#prompt-textarea",
             "div.ProseMirror[contenteditable='true']",
@@ -262,7 +265,12 @@ class ScraperConfigRepository(private val appContext: Context) {
             if (hostMatch != null) return hostMatch
         }
 
+        // r222: a provider with no profile of its own used to fall through to config.profiles.first(),
+        // which is ChatGPT — so every site without a profile was scraped with ChatGPT's selectors and
+        // found nothing, which is exactly what a Meta AI capture reported. The generic profile is the
+        // fallback now; profiles.first() stays only for a config that has no generic entry at all.
         return config.profiles.firstOrNull { it.providerId == providerId }
+            ?: config.profiles.firstOrNull { it.providerId == ScraperProfile.GENERIC_PROFILE_ID }
             ?: config.profiles.first()
     }
 
