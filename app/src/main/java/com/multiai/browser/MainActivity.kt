@@ -19,6 +19,7 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import com.multiai.browser.notify.ReplyNotifier
 import com.multiai.browser.ui.BrowserScreen
 import com.multiai.browser.ui.BrowserViewModel
 import com.multiai.browser.ui.theme.MultiAiBrowserTheme
@@ -45,6 +46,14 @@ class MainActivity : ComponentActivity() {
     ) { granted ->
         browserViewModel.onAudioRuntimePermissionResult(granted)
     }
+
+    /**
+     * r215: Android 13 and later drop notifications from an app that never asked. Asked once, on first
+     * launch, with no explanation screen — the permission is the whole gate.
+     */
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
 
     private val createMarkdownDocumentLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("text/markdown")
@@ -99,6 +108,12 @@ class MainActivity : ComponentActivity() {
         browserViewModel.launchAudioPermissionPrompt = {
             audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !ReplyNotifier.canPost(this)) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+
+        handleSharedTextIntent(intent)
 
         browserViewModel.launchCreateMarkdownDocument = { suggestedFileName, markdownContent ->
             pendingMarkdownSuggestedName = suggestedFileName
@@ -246,4 +261,18 @@ class MainActivity : ComponentActivity() {
         }
         super.onDestroy()
     }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleSharedTextIntent(intent)
+    }
+
+    /** r216: a plain-text share becomes a question in the fan-out box, never an automatic send. */
+    private fun handleSharedTextIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND) return
+        val shared = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+        if (shared.isEmpty()) return
+        browserViewModel.onSharedTextReceived(shared)
+    }
+
 }

@@ -88,6 +88,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.multiai.browser.model.ActiveHandoffBannerState
 import com.multiai.browser.model.AiPreset
+import com.multiai.browser.model.FanOutAnswer
 import com.multiai.browser.model.HandoffReadyEvent
 import com.multiai.browser.model.LongChatThresholdAlertState
 import com.multiai.browser.model.NavigationLayoutMode
@@ -217,6 +218,11 @@ fun BrowserScreen(
                             onToggleLayoutMode = viewModel::toggleNavigationLayout,
                             onToggleSettings = viewModel::toggleSettings,
                             onExtractAndTransfer = viewModel::extractAndTransferActiveTab,
+                            onOpenFanOut = viewModel::openFanOutDialog,
+                            onCompareFanOut = viewModel::compareFanOutAnswers,
+                            onSecondOpinion = viewModel::openSecondOpinionDialog,
+                            onAutoScrollCapture = viewModel::startAutoScrollCapture,
+                            onAskAboutSelection = viewModel::askAboutSelection,
                             onQuickSummary = viewModel::summarizeChatOnlyActiveTab,
                             onDownloadMarkdown = viewModel::downloadActiveTabAsMarkdown,
                             onOpenSavedBriefs = viewModel::openSavedBriefsArchive,
@@ -416,6 +422,8 @@ fun BrowserScreen(
                 onToggleDarkModeForWebsites = viewModel::setDarkModeForWebsites,
                 googleUaSpoofEnabled = uiState.googleUaSpoofEnabled,
                 onToggleGoogleUaSpoof = viewModel::setGoogleUaSpoofEnabled,
+                autoScrollCaptureEnabled = uiState.autoScrollCaptureEnabled,
+                onToggleAutoScrollCapture = viewModel::setAutoScrollCaptureEnabled,
                 scraperProfilesJson = initialScraperJson,
                 onSaveScraperProfilesJson = viewModel::saveScraperProfilesJson,
                 onResetScraperProfilesToDefaults = viewModel::resetScraperProfilesToDefaults,
@@ -456,6 +464,38 @@ fun BrowserScreen(
             existingTabs = orderedTabs,
             onCreateSlot = viewModel::addAccountSlot,
             onDismiss = viewModel::dismissAddAccountDialog
+        )
+    }
+
+    if (uiState.showFanOutDialog) {
+        FanOutPromptDialog(
+            tabs = orderedTabs,
+            prompt = uiState.fanOutPrompt,
+            selectedIds = uiState.fanOutTargetIds,
+            onPromptChange = viewModel::updateFanOutPrompt,
+            onToggleTarget = viewModel::toggleFanOutTarget,
+            onSelectAll = viewModel::selectAllFanOutTargets,
+            onSend = viewModel::submitFanOut,
+            onDismiss = viewModel::dismissFanOutDialog
+        )
+    }
+
+    if (uiState.showSecondOpinionDialog) {
+        SecondOpinionDialog(
+            tabs = orderedTabs,
+            sourceTabId = uiState.secondOpinionSourceTabId,
+            targetTabId = uiState.secondOpinionTargetTabId,
+            onSelectTarget = viewModel::selectSecondOpinionTarget,
+            onSend = viewModel::submitSecondOpinion,
+            onDismiss = viewModel::dismissSecondOpinionDialog
+        )
+    }
+
+    if (uiState.showFanOutCompare) {
+        FanOutCompareDialog(
+            answers = uiState.fanOutResults,
+            isComparing = uiState.isFanOutComparing,
+            onDismiss = viewModel::dismissFanOutCompare
         )
     }
 
@@ -1584,4 +1624,206 @@ private fun ManualCaptureHint(
             }
         }
     }
+}
+
+/**
+ * r214: the fan-out question box. One question, and the tabs that will each get their own copy of it.
+ *
+ * The tab list is chips rather than a checkbox list so a long slot list still fits one screen, and the
+ * send button is disabled while nothing is typed or nothing is selected — a fan-out with no target is
+ * the one state that would look like it worked and did nothing.
+ */
+@Composable
+private fun FanOutPromptDialog(
+    tabs: List<TabUiState>,
+    prompt: String,
+    selectedIds: Set<String>,
+    onPromptChange: (String) -> Unit,
+    onToggleTarget: (String) -> Unit,
+    onSelectAll: () -> Unit,
+    onSend: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Ask Several Tabs at Once") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    "السؤال ده هيتبعت لكل تبويب مختار في محادثة جديدة لوحده، فالإجابات تبقى مستقلة وتقدر تقارنها.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = prompt,
+                    onValueChange = onPromptChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("السؤال") },
+                    minLines = 3,
+                    maxLines = 8
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "هيتبعت لـ ${selectedIds.size} من ${tabs.size}",
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedButton(onClick = onSelectAll) { Text("الكل") }
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    tabs.forEach { tab ->
+                        FilterChip(
+                            selected = tab.tabId in selectedIds,
+                            onClick = { onToggleTarget(tab.tabId) },
+                            label = { Text(tab.customLabel) }
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onSend,
+                enabled = prompt.isNotBlank() && selectedIds.isNotEmpty()
+            ) { Text("ابعت") }
+        },
+        dismissButton = {
+            OutlinedButton(onClick = onDismiss) { Text("إلغاء") }
+        }
+    )
+}
+
+/**
+ * r214: the answers from one fan-out, one block per tab.
+ *
+ * Each block leads with the tab it came from, because the whole point is which model said what. A tab
+ * that produced nothing says so in place of its text rather than rendering an empty block, so a missing
+ * answer never reads as a short one.
+ */
+@Composable
+private fun FanOutCompareDialog(
+    answers: List<FanOutAnswer>,
+    isComparing: Boolean,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Compare Tab Answers") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (isComparing) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(modifier = Modifier.size(8.dp))
+                        Text("بقرأ الردود…", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                if (answers.isEmpty() && !isComparing) {
+                    Text(
+                        "مفيش ردود اتقرأت. ابعت سؤال بـ fan-out الأول.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                answers.forEach { answer ->
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            answer.label,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        if (answer.error != null) {
+                            Text(
+                                answer.error,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        } else {
+                            Text(
+                                answer.text.take(1200),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        HorizontalDivider(thickness = 0.5.dp)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            OutlinedButton(onClick = onDismiss) { Text("تمام") }
+        }
+    )
+}
+
+/**
+ * r217: pick which tab reviews this one's answer.
+ *
+ * The source is fixed to the tab that was open when the menu item was pressed, and it is shown rather
+ * than selectable: a critique of an answer nobody named would be impossible to read afterwards.
+ */
+@Composable
+private fun SecondOpinionDialog(
+    tabs: List<TabUiState>,
+    sourceTabId: String?,
+    targetTabId: String?,
+    onSelectTarget: (String) -> Unit,
+    onSend: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sourceLabel = tabs.firstOrNull { it.tabId == sourceTabId }?.customLabel ?: "—"
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Second Opinion") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 400.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    "هقرأ رد $sourceLabel وأبعته للتبويب اللي تختاره ينتقده: يقول الغلط، اللي مش مدعوم، واللي ناقص.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text("ينتقده مين؟", style = MaterialTheme.typography.labelMedium)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    tabs.filter { it.tabId != sourceTabId }.forEach { tab ->
+                        FilterChip(
+                            selected = tab.tabId == targetTabId,
+                            onClick = { onSelectTarget(tab.tabId) },
+                            label = { Text(tab.customLabel) }
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onSend, enabled = targetTabId != null) { Text("ابعت") }
+        },
+        dismissButton = {
+            OutlinedButton(onClick = onDismiss) { Text("إلغاء") }
+        }
+    )
 }

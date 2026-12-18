@@ -30,6 +30,8 @@ import com.multiai.browser.model.ActiveHandoffBannerState
 import com.multiai.browser.model.AiPreset
 import com.multiai.browser.model.BrowserUiState
 import com.multiai.browser.model.COOLDOWN_FIVE_HOURS_MS
+import com.multiai.browser.model.FanOutAnswer
+import com.multiai.browser.notify.ReplyNotifier
 import com.multiai.browser.model.HandoffReadyEvent
 import com.multiai.browser.model.LongChatThresholdAlertState
 import com.multiai.browser.model.NavigationLayoutMode
@@ -107,6 +109,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val sessionStateRepository = SessionStateRepository(application.applicationContext)
     private val userAgentExceptionsRepository =
         UserAgentExceptionsRepository(application.applicationContext)
+    /** r218: whether the app may scroll a conversation by itself while capturing it. */
+    private val capturePreferences =
+        com.multiai.browser.data.settings.CapturePreferences(application.applicationContext)
     /** What the app has learned about each provider by being refused by it (r158). */
     private val providerCooldowns = com.multiai.browser.data.settings.ProviderCooldowns(
         java.io.File(application.filesDir, "provider-cooldowns.tsv")
@@ -181,6 +186,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val lastThresholdAlertCharCountByTab = mutableMapOf<String, Int>()
     private val lastTransientNoticeEpochByTab = mutableMapOf<String, Long>()
     private var activeOperationJob: Job? = null
+
+    /** r215: one pending "reply finished" check per tab, replaced every time that tab grows. */
+    private val replyFinishedJobs = mutableMapOf<String, Job>()
     private var activeInjectionJob: Job? = null
     private var injectionGeneration = 0L
     private var persistSessionJob: Job? = null
@@ -221,6 +229,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                             activeTopicId = restored.activeTopicId.ifBlank { state.activeTopicId },
                             layoutMode = restored.layoutMode,
                             darkModeForWebsites = restored.darkModeForWebsites,
+                            autoScrollCaptureEnabled = capturePreferences.isAutoScrollEnabled(),
                             tabs = restoredTabs
                         )
                     }
@@ -231,6 +240,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             } else {
                 webViewPool.setDarkModeForWebsites(_uiState.value.darkModeForWebsites)
             }
+            // r218: the setting lives in its own preferences file, so it is read whatever the session did.
+            _uiState.update { it.copy(autoScrollCaptureEnabled = capturePreferences.isAutoScrollEnabled()) }
 
             val restoredUaSpoof = restored?.googleUaSpoof ?: _uiState.value.googleUaSpoofEnabled
             _uiState.update { it.copy(googleUaSpoofEnabled = restoredUaSpoof) }
@@ -1510,6 +1521,477 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         if (_uiState.value.latestHandoffReady != null) {
             _uiState.update { it.copy(showTargetPicker = true) }
         }
+    }
+
+    // ── r214: fan-out ────────────────────────────────────────────────────────
+    // One question to several tabs at once. Every target is moved to its own fresh-chat URL, its
+    // composer is filled with the same text and its own send button is clicked, so each answer is an
+    // independent conversation rather than one continued chain. The comparison then reads every
+    // target back through the extractor this app already uses for a transfer.
+    fun openFanOutDialog() {
+        val all = _uiState.value.tabs.keys
+        _uiState.update { state ->
+            state.copy(
+                showFanOutDialog = true,
+                fanOutPrompt = "",
+                fanOutTargetIds = state.fanOutTargetIds.ifEmpty { all }
+            )
+        }
+    }
+
+    /**
+     * r216: text shared into this app from another one. It opens the fan-out box with the text already in
+     * it rather than sending anywhere, because which tabs should get it is the user's choice and the app
+     * was launched by a share, not by a send.
+     */
+    fun onSharedTextReceived(text: String) {
+        val shared = text.trim()
+        if (shared.isEmpty()) return
+        _uiState.update { state ->
+            state.copy(
+                showFanOutDialog = true,
+                fanOutPrompt = shared,
+                fanOutTargetIds = state.fanOutTargetIds.ifEmpty { state.tabs.keys }
+            )
+        }
+    }
+
+    fun dismissFanOutDialog() {
+        _uiState.update { it.copy(showFanOutDialog = false) }
+    }
+
+    fun updateFanOutPrompt(text: String) {
+        _uiState.update { it.copy(fanOutPrompt = text) }
+    }
+
+    fun toggleFanOutTarget(tabId: String) {
+        _uiState.update { state ->
+            val next = if (tabId in state.fanOutTargetIds) {
+                state.fanOutTargetIds - tabId
+            } else {
+                state.fanOutTargetIds + tabId
+            }
+            state.copy(fanOutTargetIds = next)
+        }
+    }
+
+    fun selectAllFanOutTargets() {
+        _uiState.update { it.copy(fanOutTargetIds = it.tabs.keys) }
+    }
+
+    fun submitFanOut() {
+        val state = _uiState.value
+        val prompt = state.fanOutPrompt.trim()
+        if (prompt.isEmpty() || state.isFanOutSending) return
+        val targets = state.fanOutTargetIds
+            .mapNotNull { state.tabs[it] }
+            .sortedBy { it.customLabel }
+        if (targets.isEmpty()) {
+            _snackbarEvents.tryEmit("اختار تبويب واحد على الأقل الأول.")
+            return
+        }
+        _uiState.update {
+            it.copy(
+                showFanOutDialog = false,
+                isFanOutSending = true,
+                fanOutSentTabIds = emptySet(),
+                fanOutResults = emptyList()
+            )
+        }
+        activeOperationJob = viewModelScope.launch {
+            val missed = mutableListOf<String>()
+            for (tab in targets) {
+                val ok = sendPromptToTab(tab.tabId, prompt)
+                if (ok) {
+                    _uiState.update { it.copy(fanOutSentTabIds = it.fanOutSentTabIds + tab.tabId) }
+                } else {
+                    missed += tab.customLabel
+                }
+            }
+            val sent = _uiState.value.fanOutSentTabIds.size
+            _uiState.update { it.copy(isFanOutSending = false) }
+            _snackbarEvents.tryEmit(
+                buildString {
+                    append("اتبعت لـ ").append(sent).append(" من ").append(targets.size).append(" تبويب.")
+                    if (missed.isNotEmpty()) {
+                        append(" مقدرتش أوصل لـ ").append(missed.joinToString("، ")).append(".")
+                    }
+                    if (sent > 0) append(" افتح «قارن ردود التبويبات» لما الردود تخلص.")
+                }
+            )
+        }
+    }
+
+    /**
+     * r214: fills one tab's composer with [prompt] and clicks that tab's own send button.
+     *
+     * Returns false only when the composer never became usable or the text did not survive injection,
+     * so the caller can name the tab that missed rather than reporting a silent partial send. It never
+     * throws: one uncooperative site must not abort the rest of the fan-out.
+     */
+    private suspend fun sendPromptToTab(tabId: String, prompt: String): Boolean {
+        val tab = _uiState.value.tabs[tabId] ?: return false
+        return try {
+            ensureTabInitializedAsync(tabId)
+            webViewPool.loadUrl(tabId, tab.preset.freshChatUrl)
+            val profile = scraperConfigRepository.getProfile(
+                providerId = tab.preset.id,
+                currentUrl = tab.preset.freshChatUrl
+            )
+            val readyScript = HandoffInjector.buildReadyCheckScript(profile)
+            val ready = withTimeoutOrNull(FAN_OUT_READY_TIMEOUT_MS) {
+                while (true) {
+                    if (_uiState.value.tabs[tabId]?.isLoading != true) {
+                        val eval = webViewPool.evaluateJavascriptAsync(tabId, readyScript)
+                        if (HandoffInjector.parseReadyCheckResult(eval)) return@withTimeoutOrNull true
+                    }
+                    delay(300L)
+                }
+                @Suppress("UNREACHABLE_CODE")
+                false
+            } ?: false
+            if (!ready) {
+                false
+            } else {
+                // The same inject-then-read-back loop the transfer path uses. The injector's own answer is
+                // taken a tick before a rich editor applies the value, so believing it alone would report a
+                // send that never happened; the read-back is what makes "sent" mean the text is in the box.
+                val injectScript = HandoffInjector.buildInjectPromptScript(profile, prompt)
+                val verifyScript = HandoffInjector.buildVerifyPromptScript(profile, prompt)
+                var injected = false
+                var attempts = 0
+                while (true) {
+                    attempts++
+                    webViewPool.evaluateJavascriptAsync(tabId, injectScript)
+                    delay(if (attempts == 1) 450L else 650L)
+                    val verify = HandoffInjector.parseVerifyPromptResult(
+                        webViewPool.evaluateJavascriptAsync(tabId, verifyScript)
+                    )
+                    injected = verify?.present ?: false
+                    if (injected) break
+                    if (!HandoffInjector.shouldRetryInjection(attempts, false)) break
+                }
+                if (!injected) {
+                    false
+                } else {
+                    val submitScript = CompressionService.buildClickSubmitScript(profile)
+                    var submitted = false
+                    for (attempt in 1..4) {
+                        delay(if (attempt == 1) 180L else 250L)
+                        val submitEval = webViewPool.evaluateJavascriptAsync(tabId, submitScript)
+                        val parsed = submitEval?.let { parseEvalJsonObject(it) }
+                        submitted = (parsed?.optBoolean("submitted") ?: false) == true ||
+                            (parsed?.optBoolean("clicked") ?: false) == true
+                        if (submitted) break
+                    }
+                    submitted
+                }
+            }
+        } catch (t: Throwable) {
+            false
+        }
+    }
+
+    /**
+     * r214: reads every tab a fan-out reached and shows the answers side by side.
+     *
+     * Two tiers, the same two the app already uses elsewhere: the provider's own session API first,
+     * then the page's own DOM through the generic extractor. A tab that produces neither is reported
+     * by name instead of being shown empty, because an empty column reads as "the model said nothing".
+     */
+    fun compareFanOutAnswers() {
+        val state = _uiState.value
+        if (state.isFanOutComparing) return
+        val ids = state.fanOutSentTabIds.ifEmpty { state.fanOutTargetIds }
+        if (ids.isEmpty()) {
+            _snackbarEvents.tryEmit("مفيش تبويبات في آخر fan-out. ابعت سؤال الأول.")
+            return
+        }
+        _uiState.update {
+            it.copy(showFanOutCompare = true, isFanOutComparing = true, fanOutResults = emptyList())
+        }
+        activeOperationJob = viewModelScope.launch {
+            val collected = mutableListOf<FanOutAnswer>()
+            for (tabId in ids) {
+                val tab = _uiState.value.tabs[tabId] ?: continue
+                val profile = scraperConfigRepository.getProfile(
+                    providerId = tab.preset.id,
+                    currentUrl = tab.currentUrl
+                )
+                val now = System.currentTimeMillis()
+                val transcript = readTranscriptForCompare(
+                    tabId = tabId,
+                    providerId = tab.preset.id,
+                    providerLabel = tab.customLabel,
+                    fallbackUrl = tab.currentUrl,
+                    fallbackTitle = tab.preset.label,
+                    profile = profile,
+                    timestampMs = now
+                )
+                val text = transcript?.markdownContent?.trim().orEmpty()
+                collected += FanOutAnswer(
+                    tabId = tabId,
+                    label = tab.customLabel,
+                    presetId = tab.preset.id,
+                    text = text,
+                    error = if (text.isEmpty()) "مفيش رد اتقرأ من التبويب ده" else null
+                )
+                _uiState.update { it.copy(fanOutResults = collected.toList()) }
+            }
+            _uiState.update { it.copy(isFanOutComparing = false) }
+        }
+    }
+
+    /** r214: one tab's answer, session API first and the page's DOM second; null when neither answered. */
+    private suspend fun readTranscriptForCompare(
+        tabId: String,
+        providerId: String,
+        providerLabel: String,
+        fallbackUrl: String,
+        fallbackTitle: String,
+        profile: com.multiai.browser.scraper.ScraperProfile,
+        timestampMs: Long
+    ): com.multiai.browser.scraper.ExtractedTranscript? {
+        return withTimeoutOrNull(FAN_OUT_COMPARE_TIMEOUT_MS) {
+            val viaEndpoint = try {
+                extractTranscriptWithHydration(
+                    tabId = tabId,
+                    providerId = providerId,
+                    providerLabel = providerLabel,
+                    fallbackUrl = fallbackUrl,
+                    fallbackTitle = fallbackTitle,
+                    profile = profile,
+                    timestampMs = timestampMs
+                )
+            } catch (t: Throwable) {
+                null
+            }
+            if (viaEndpoint != null && viaEndpoint.messages.isNotEmpty()) {
+                return@withTimeoutOrNull viaEndpoint
+            }
+            val domRaw = try {
+                webViewPool.evaluateJavascriptAsync(
+                    tabId,
+                    TranscriptExtractor.buildExtractionScript(profile),
+                    timeoutMs = 45_000L
+                )
+            } catch (t: Throwable) {
+                null
+            }
+            if (domRaw.isNullOrBlank()) {
+                null
+            } else {
+                val parsed = withContext(Dispatchers.Default) {
+                    TranscriptExtractor.parseEvaluateJavascriptResult(
+                        rawEvalResult = domRaw,
+                        providerId = providerId,
+                        providerLabel = providerLabel,
+                        fallbackUrl = fallbackUrl,
+                        fallbackTitle = fallbackTitle,
+                        timestampMs = timestampMs
+                    )
+                }
+                if (parsed.messages.isEmpty()) null else parsed
+            }
+        }
+    }
+
+    // ── r217: second opinion ────────────────────────────────────────────────
+    // This tab's own answer, sent to a different tab with a review instruction. The source answer is
+    // read with the same two tiers the comparison uses, so a provider whose chat cannot be read at all
+    // says so instead of sending an empty review request.
+    fun openSecondOpinionDialog() {
+        val state = _uiState.value
+        val source = state.activeTabId
+        val firstOther = state.tabs.keys.firstOrNull { it != source }
+        _uiState.update {
+            it.copy(
+                showSecondOpinionDialog = true,
+                secondOpinionSourceTabId = source,
+                secondOpinionTargetTabId = it.secondOpinionTargetTabId?.takeIf { id -> id != source }
+                    ?: firstOther
+            )
+        }
+    }
+
+    fun dismissSecondOpinionDialog() {
+        _uiState.update { it.copy(showSecondOpinionDialog = false) }
+    }
+
+    fun selectSecondOpinionTarget(tabId: String) {
+        _uiState.update { state ->
+            if (tabId == state.secondOpinionSourceTabId) state
+            else state.copy(secondOpinionTargetTabId = tabId)
+        }
+    }
+
+    fun submitSecondOpinion() {
+        val state = _uiState.value
+        if (state.isSecondOpinionSending) return
+        val sourceId = state.secondOpinionSourceTabId ?: return
+        val targetId = state.secondOpinionTargetTabId ?: return
+        val source = state.tabs[sourceId] ?: return
+        val target = state.tabs[targetId] ?: return
+        if (sourceId == targetId) return
+        _uiState.update { it.copy(showSecondOpinionDialog = false, isSecondOpinionSending = true) }
+        _snackbarEvents.tryEmit("بقرأ رد ${source.customLabel}…")
+        activeOperationJob = viewModelScope.launch {
+            val profile = scraperConfigRepository.getProfile(
+                providerId = source.preset.id,
+                currentUrl = source.currentUrl
+            )
+            val transcript = readTranscriptForCompare(
+                tabId = sourceId,
+                providerId = source.preset.id,
+                providerLabel = source.customLabel,
+                fallbackUrl = source.currentUrl,
+                fallbackTitle = source.preset.label,
+                profile = profile,
+                timestampMs = System.currentTimeMillis()
+            )
+            val answer = transcript?.markdownContent?.trim().orEmpty()
+            if (answer.isEmpty()) {
+                _uiState.update { it.copy(isSecondOpinionSending = false) }
+                _snackbarEvents.tryEmit(
+                    "مقدرتش أقرأ رد ${source.customLabel}. المحادثة دي غالباً محتاجة سكرول، فمفيش حاجة تتبعت."
+                )
+                return@launch
+            }
+            val sent = sendPromptToTab(targetId, buildCritiquePrompt(source.customLabel, answer))
+            _uiState.update { it.copy(isSecondOpinionSending = false) }
+            _snackbarEvents.tryEmit(
+                if (sent) "اتبعت لـ ${target.customLabel} ينتقده."
+                else "مقدرتش أوصل لـ ${target.customLabel}."
+            )
+        }
+    }
+
+    /** r217: the review instruction. The answer goes in whole up to the cap, because a truncated answer draws false criticism. */
+    private fun buildCritiquePrompt(sourceLabel: String, answer: String): String {
+        val body = if (answer.length > SECOND_OPINION_MAX_ANSWER_CHARS) {
+            answer.take(SECOND_OPINION_MAX_ANSWER_CHARS)
+        } else {
+            answer
+        }
+        return "Below is an answer written by another AI assistant ($sourceLabel). " +
+            "Review it critically: name what is wrong, what is unsupported or invented, what is missing, " +
+            "and what you would answer differently. Be specific and blunt. Do not rewrite it unless you " +
+            "are pointing at a concrete error. Reply in the same language as the answer.\n\n---\n\n" + body
+    }
+
+    // ── r218: auto-scroll capture ───────────────────────────────────────────
+    // The manual-scroll path already captures one turn at a time as the page moves; what it needed was a
+    // hand. This walks the conversation to the top on a timer and then finishes through the ordinary
+    // extraction path, so the file, the compression and the handoff are the same ones the second press of
+    // a manual capture produces.
+    fun startAutoScrollCapture() {
+        val state = _uiState.value
+        if (!state.autoScrollCaptureEnabled) {
+            _snackbarEvents.tryEmit("السكرول التلقائي مقفول من الإعدادات.")
+            return
+        }
+        if (state.isAutoScrolling || state.isExtracting || state.isCompressing) return
+        val tab = state.activeTab
+        val profile = scraperConfigRepository.getProfile(tab.preset.id, tab.currentUrl)
+        val timestampMs = System.currentTimeMillis()
+        val chainId = tab.activeChainId ?: "chain_$timestampMs"
+        activeOperationJob = viewModelScope.launch {
+            if (manualCaptureSession?.tabId != tab.tabId) {
+                startManualCapture(
+                    tabId = tab.tabId,
+                    providerId = tab.preset.id,
+                    providerLabel = tab.customLabel,
+                    fallbackUrl = tab.currentUrl,
+                    fallbackTitle = tab.preset.label,
+                    profile = profile,
+                    timestampMs = timestampMs,
+                    chainId = chainId,
+                    hopNumber = tab.nextHopNumber
+                )
+            }
+            if (manualCaptureSession?.tabId != tab.tabId) return@launch
+            _uiState.update { it.copy(isAutoScrolling = true) }
+            _snackbarEvents.tryEmit("بمشي المحادثة لوحده لحد الأول…")
+            driveAutoScroll(tab.tabId)
+            _uiState.update { it.copy(isAutoScrolling = false) }
+            // Finishing goes through the same call the Save press uses, so everything downstream is shared.
+            runExtractAndCompress(targetTabId = tab.tabId, openTargetPicker = false)
+        }
+    }
+
+    /**
+     * r218: one step per call, using the scroller the capture script already resolved.
+     *
+     * Returns when the page reports the top, when the step ceiling is reached, or when the page stops
+     * answering — never throws, because a capture that has already collected turns must still be saveable.
+     */
+    private suspend fun driveAutoScroll(tabId: String) {
+        var atTopStreak = 0
+        for (step in 0 until AUTO_SCROLL_MAX_STEPS) {
+            val raw = try {
+                webViewPool.evaluateJavascriptAsync(tabId, AUTO_SCROLL_STEP_SCRIPT)
+            } catch (t: Throwable) {
+                null
+            }
+            val obj = raw?.let { parseEvalJsonObject(it) }
+            if (obj == null) return
+            val atTop = obj.optBoolean("atTop", false)
+            if (atTop) {
+                atTopStreak += 1
+                // Two consecutive reports, because one can be read mid-layout.
+                if (atTopStreak >= 2) return
+            } else {
+                atTopStreak = 0
+            }
+            delay(AUTO_SCROLL_STEP_DELAY_MS)
+        }
+    }
+
+    /** r218: the settings switch. Persisted, and mirrored into the UI state so the menu can follow it. */
+    fun setAutoScrollCaptureEnabled(enabled: Boolean) {
+        capturePreferences.setAutoScrollEnabled(enabled)
+        _uiState.update { it.copy(autoScrollCaptureEnabled = enabled) }
+    }
+
+    // ── r219: ask about the selected text ───────────────────────────────────
+    // The page's own selection, read from the active tab. It opens the fan-out box rather than sending,
+    // for the same reason a share does: which model should answer is the user's choice.
+    fun askAboutSelection() {
+        val tab = _uiState.value.activeTab
+        activeOperationJob = viewModelScope.launch {
+            val raw = try {
+                webViewPool.evaluateJavascriptAsync(tab.tabId, SELECTED_TEXT_SCRIPT)
+            } catch (t: Throwable) {
+                null
+            }
+            val selected = decodeSelectedText(raw)
+            if (selected.isBlank()) {
+                _snackbarEvents.tryEmit("مفيش نص محدد في الصفحة. علّم على نص الأول.")
+                return@launch
+            }
+            _uiState.update { state ->
+                state.copy(
+                    showFanOutDialog = true,
+                    fanOutPrompt = "علّق على النص ده واشرحه لي، واذكر أي حاجة فيه مش دقيقة:\n\n" + selected,
+                    fanOutTargetIds = state.fanOutTargetIds.ifEmpty { state.tabs.keys }
+                )
+            }
+        }
+    }
+
+    /** r219: `evaluateJavascript` hands back a JSON string literal, so the quotes are undone here, once. */
+    private fun decodeSelectedText(raw: String?): String {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty() || trimmed == "null") return ""
+        return try {
+            org.json.JSONTokener(trimmed).nextValue() as? String ?: ""
+        } catch (t: Throwable) {
+            ""
+        }
+    }
+
+    fun dismissFanOutCompare() {
+        _uiState.update { it.copy(showFanOutCompare = false) }
     }
 
     fun dismissHandoffBanner() {
@@ -3191,12 +3673,31 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     override fun onChatLengthUpdated(tabId: String, charCount: Int) {
+        val previous = _uiState.value.tabs[tabId]?.liveContextCharCount ?: 0
         _uiState.update { state ->
             val current = state.tabs[tabId] ?: return@update state
             if (current.liveContextCharCount == charCount) return@update state
             state.copy(
                 tabs = state.tabs + (tabId to current.copy(liveContextCharCount = charCount))
             )
+        }
+        // r215: growth in a tab the user is not looking at is the start of a reply. The quiet period
+        // is what turns "growing" into "finished", so the notice fires once, after the answer lands.
+        if (charCount > previous && tabId != _uiState.value.activeTabId) {
+            armReplyFinishedNotice(tabId, charCount)
+        }
+    }
+
+    /** r215: re-armed on every growth, so only the last quiet stretch after an answer posts. */
+    private fun armReplyFinishedNotice(tabId: String, charCount: Int) {
+        replyFinishedJobs.remove(tabId)?.cancel()
+        replyFinishedJobs[tabId] = viewModelScope.launch {
+            delay(REPLY_FINISHED_QUIET_MS)
+            val state = _uiState.value
+            val tab = state.tabs[tabId] ?: return@launch
+            if (tabId == state.activeTabId) return@launch
+            if (tab.liveContextCharCount != charCount) return@launch
+            ReplyNotifier.notifyReplyFinished(getApplication(), tabId, tab.customLabel)
         }
     }
 
@@ -3260,6 +3761,76 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     companion object {
         private const val LONG_CHAT_STEP_INCREMENT_CHARS = 25_000
+
+        /** r214: how long one fan-out target gets to show a usable composer before it is called a miss. */
+        private const val FAN_OUT_READY_TIMEOUT_MS = 25_000L
+
+        /** r214: pause between filling a composer and clicking send, so the editor keeps the text. */
+        private const val FAN_OUT_SUBMIT_DELAY_MS = 600L
+
+        /** r214: ceiling for reading one tab back inside a comparison. */
+        private const val FAN_OUT_COMPARE_TIMEOUT_MS = 90_000L
+
+        /**
+         * r215: how long a tab's measured chat length has to stand still before its reply counts as
+         * finished. A streaming answer grows every few hundred milliseconds; four seconds of quiet is
+         * longer than any gap inside one reply and shorter than a person's patience.
+         */
+        private const val REPLY_FINISHED_QUIET_MS = 4_000L
+
+        /** r217: the most of an answer that is handed to the critic tab; longer ones are cut, not silently dropped. */
+        private const val SECOND_OPINION_MAX_ANSWER_CHARS = 12_000
+
+        /** r218: pause between two auto-scroll steps, long enough for the capture observer to render what passed. */
+        private const val AUTO_SCROLL_STEP_DELAY_MS = 380L
+
+        /** r218: a ceiling on steps, so a page that never reaches the top still ends and saves what it has. */
+        private const val AUTO_SCROLL_MAX_STEPS = 240
+
+        /**
+         * r218: one upward step on the scroller the capture script already resolved, so the app scrolls the
+         * same element the observer is watching. Falls back to the document for a page that scrolls the body.
+         */
+        private val AUTO_SCROLL_STEP_SCRIPT = """
+            (function() {
+              try {
+                var s = window.__multiAiManualCapture;
+                if (!s || s.stopped) return JSON.stringify({ atTop: true, reason: 'no_session' });
+                var el = s.scroller || document.scrollingElement || document.documentElement;
+                if (!el) return JSON.stringify({ atTop: true, reason: 'no_scroller' });
+                var before = el.scrollTop || 0;
+                var viewport = el.clientHeight || window.innerHeight || 600;
+                var step = Math.max(200, Math.round(viewport * 0.85));
+                el.scrollTop = Math.max(0, before - step);
+                if (el === document.scrollingElement || el === document.documentElement) {
+                  try { window.scrollBy(0, -step); } catch (_) {}
+                }
+                var after = el.scrollTop || 0;
+                return JSON.stringify({ atTop: after <= 2, top: after, moved: before - after });
+              } catch (e) {
+                return JSON.stringify({ atTop: true, reason: String(e) });
+              }
+            })()
+        """.trimIndent()
+
+        /**
+         * r219: whatever the user has selected in the page right now, or an empty string.
+         *
+         * Returns the string itself, not `JSON.stringify` of it. `evaluateJavascript` already JSON-encodes the
+         * result, so a stringified string would come back double-encoded and one unwrap would leave the quotes
+         * inside the question.
+         */
+        private val SELECTED_TEXT_SCRIPT = """
+            (function() {
+              try {
+                var sel = window.getSelection ? window.getSelection() : null;
+                if (!sel) return '';
+                return String(sel.toString() || '').trim();
+              } catch (e) {
+                return '';
+              }
+            })()
+        """.trimIndent()
 
         /** One transient-error notice per tab per five minutes; the bridge already debounces. */
         private const val TRANSIENT_NOTICE_INTERVAL_MS = 5 * 60_000L

@@ -76,6 +76,8 @@ fun SettingsScreen(
     onToggleDarkModeForWebsites: (Boolean) -> Unit,
     googleUaSpoofEnabled: Boolean = true,
     onToggleGoogleUaSpoof: (Boolean) -> Unit = {},
+    autoScrollCaptureEnabled: Boolean = true,
+    onToggleAutoScrollCapture: (Boolean) -> Unit = {},
     scraperProfilesJson: String,
     onSaveScraperProfilesJson: (String) -> String?,
     onResetScraperProfilesToDefaults: () -> String,
@@ -362,6 +364,41 @@ fun SettingsScreen(
                     Switch(
                         checked = darkModeForWebsites,
                         onCheckedChange = onToggleDarkModeForWebsites
+                    )
+                }
+            }
+
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                tonalElevation = 2.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "Auto-Scroll While Capturing",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Lets a capture walk the conversation to the top by itself instead of waiting " +
+                                "for you to scroll. Off keeps every capture manual.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = autoScrollCaptureEnabled,
+                        onCheckedChange = onToggleAutoScrollCapture
                     )
                 }
             }

@@ -153,4 +153,31 @@ class ProviderPresetsTest {
         assertTrue(!CompressionSettings.hasUnfinishedPlaceholder(finished))
     }
 
+
+    @Test
+    fun everyPresetInTheListAppearsInTheAddProviderMenu() {
+        // r191: he opened the app and could not find providers I had said were added. The source has 29 presets; this
+        // pins that the menu a user actually opens offers every one of them, in one of its three groups. A preset
+        // that is in PRESETS and not in the menu is a provider nobody can select.
+        val menu = CompressionSettings.addProviderMenu(freeOnly = false)
+        val offered = menu.filterIsInstance<PresetMenuEntry.Provider>().map { it.preset.id }
+        assertEquals(CompressionSettings.PRESETS.size, offered.size)
+        assertTrue(
+            "missing from the menu: " + (CompressionSettings.PRESETS.map { it.id } - offered.toSet()),
+            offered.containsAll(CompressionSettings.PRESETS.map { it.id })
+        )
+        assertEquals("no duplicates", offered.size, offered.toSet().size)
+    }
+
+    @Test
+    fun freeOnlyStillOffersEveryFreePresetAndTheKeylessOne() {
+        // The same completeness under the switch, because that is the mode a user who will not pay is in.
+        val menu = CompressionSettings.addProviderMenu(freeOnly = true)
+        val offered = menu.filterIsInstance<PresetMenuEntry.Provider>().map { it.preset.id }
+        assertTrue(offered.containsAll(CompressionSettings.FREE_PRESETS.map { it.id }))
+        assertTrue(
+            "the keyless mode must never be hidden",
+            offered.any { id -> CompressionSettings.PRESETS.first { it.id == id }.summarizationMode != SummarizationMode.EXTERNAL_API }
+        )
+    }
 }

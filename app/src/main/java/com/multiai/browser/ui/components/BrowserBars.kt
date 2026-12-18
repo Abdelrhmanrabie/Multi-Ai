@@ -114,6 +114,11 @@ fun BrowserTopAddressBar(
     onToggleLayoutMode: () -> Unit,
     onToggleSettings: () -> Unit,
     onExtractAndTransfer: () -> Unit = {},
+    onOpenFanOut: () -> Unit = {},
+    onCompareFanOut: () -> Unit = {},
+    onSecondOpinion: () -> Unit = {},
+    onAutoScrollCapture: () -> Unit = {},
+    onAskAboutSelection: () -> Unit = {},
     onQuickSummary: () -> Unit = {},
     onOpenSavedBriefs: () -> Unit = {},
     onDownloadMarkdown: () -> Unit = {},
@@ -332,6 +337,61 @@ fun BrowserTopAddressBar(
                             onClick = {
                                 isOverflowMenuExpanded = false
                                 onExtractAndTransfer()
+                            }
+                        )
+                        DropdownMenuItem(
+                            enabled = !isBusy,
+                            leadingIcon = {
+                                Icon(Icons.Rounded.SwapHoriz, contentDescription = null)
+                            },
+                            text = { Text("Ask Several Tabs at Once (Fan-out)") },
+                            onClick = {
+                                isOverflowMenuExpanded = false
+                                onOpenFanOut()
+                            }
+                        )
+                        DropdownMenuItem(
+                            enabled = !isBusy,
+                            leadingIcon = {
+                                Icon(Icons.Rounded.SwapVert, contentDescription = null)
+                            },
+                            text = { Text("Compare Tab Answers") },
+                            onClick = {
+                                isOverflowMenuExpanded = false
+                                onCompareFanOut()
+                            }
+                        )
+                        DropdownMenuItem(
+                            enabled = !isBusy,
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Summarize, contentDescription = null)
+                            },
+                            text = { Text("Second Opinion (Critique This Tab)") },
+                            onClick = {
+                                isOverflowMenuExpanded = false
+                                onSecondOpinion()
+                            }
+                        )
+                        DropdownMenuItem(
+                            enabled = !isBusy,
+                            leadingIcon = {
+                                Icon(Icons.Rounded.History, contentDescription = null)
+                            },
+                            text = { Text("Auto-Scroll Capture (Collect This Chat)") },
+                            onClick = {
+                                isOverflowMenuExpanded = false
+                                onAutoScrollCapture()
+                            }
+                        )
+                        DropdownMenuItem(
+                            enabled = !isBusy,
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Description, contentDescription = null)
+                            },
+                            text = { Text("Ask About Selected Text") },
+                            onClick = {
+                                isOverflowMenuExpanded = false
+                                onAskAboutSelection()
                             }
                         )
                         DropdownMenuItem(
@@ -761,6 +821,9 @@ private fun presetIcon(preset: AiPreset): ImageVector {
         AiPreset.GEMINI -> Icons.Rounded.AutoAwesome
         AiPreset.DEEPSEEK -> Icons.Rounded.Search
         AiPreset.DUCKAI -> Icons.Rounded.Whatshot
+        // r191: one icon for every preset added after this point. A new site without its own glyph is still a
+        // usable tab; an exhaustive `when` without this branch would have made adding one a compile error.
+        else -> Icons.Rounded.SmartToy
     }
 }
 

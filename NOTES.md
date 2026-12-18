@@ -1,3 +1,237 @@
+## r220 — full review: two real defects found and fixed — 2026-12-18
+
+**State:** a pass over the whole app looking for defects that are certain rather than suspected. Two were, both in code
+added tonight, and both are fixed. Nothing else was changed.
+
+**Why:** his message 167201712: "اعمل مراجعه شامله للبرنامج … وما تغيرش حاجه الا لما تكون متاكد من وجود خطا فيها".
+
+**Did — defect 1 (r219, `SELECTED_TEXT_SCRIPT`):** the script returned `JSON.stringify(selection)`, and
+`evaluateJavascript` JSON-encodes its result again, so one unwrap in Kotlin left the quotation marks inside the string.
+Every "ask about selected text" question would have carried the selection wrapped in quotes. The script now returns the
+raw string and the single unwrap yields the text.
+
+**Did — defect 2 (`sendPromptToTab`, used by r214 fan-out and r217 second opinion):** it believed the injector's own
+answer and clicked send once without reading the box back. The transfer path in this same file documents why that is
+wrong — a rich editor applies the value a tick later, so the injector's early read can be too early — and it therefore
+verifies, retries once, then clicks send up to four times until the script reports `submitted`/`clicked`. A fan-out
+could have reported "sent to N tabs" for text that never landed. `sendPromptToTab` now runs that same sequence.
+
+**Checked and found clean:** a clean `:app:compileDebugKotlin` (3 warnings: one smart-cast condition that Kotlin
+requires, one deprecated icon, one daemon notice); `:app:testDebugUnitTest` 228 tests, 0 failed, 0 skipped;
+`:app:assembleDebug`; no duplicate preset ids or home URLs across the 21 accounts and every URL https; no Kotlin `!!`
+anywhere in main sources; `removeAccountSlot` refuses to close the last tab, so `activeTab` cannot fall back onto an
+empty map.
+
+**Not done:** Android Lint cannot run on this box — the Gradle daemon is killed during `:app:lintDebug` (2 GB, same wall
+as R8). No device, so nothing visual was verified. The review is a reading plus build-and-test pass, not a runtime one.
+
+**Verified:** `:app:compileDebugKotlin`, `:app:testDebugUnitTest` (228/0), `:app:assembleDebug`.
+
+## r219 — ask about the text selected in the page — 2026-12-18
+
+**State:** the overflow menu has "Ask About Selected Text". It reads whatever is selected in the active page, and
+opens the fan-out box with that text already in the question, so the user picks which tabs answer and nothing is sent
+by itself.
+
+**Why:** his message 167128786 picked the third of the candidates I offered at 01:01 — selecting a paragraph and
+asking about it was the one thing the browser still made him do by hand.
+
+**Did:**
+
+- `BrowserViewModel.askAboutSelection` — reads `window.getSelection()` from the active tab and opens the fan-out box
+  with a review instruction plus the selected text.
+- `BrowserViewModel.decodeSelectedText` — `evaluateJavascript` returns a JSON string literal, so the quotes are undone
+  in one place instead of being compared against a hand-stripped string.
+- `BrowserBars` / `BrowserScreen` — the menu entry and its wiring.
+
+**Decided:** it opens the fan-out box instead of sending. Same reason as the share target: the selection says what to
+ask about, not which model should answer.
+
+**Not done:** verified by compiling only; nothing was selected here. A page that puts its text in a shadow root or an
+iframe the app cannot read returns an empty selection and says so.
+
+**Verified:** `:app:assembleDebug` succeeded.
+
+## r218 — the app scrolls the conversation while it captures — 2026-12-18
+
+**State:** the overflow menu has "Auto-Scroll Capture (Collect This Chat)", and Settings has a switch that turns the
+whole thing off. Pressing it starts the manual-capture session, walks the page to the top on a timer, then finishes
+through the ordinary extraction path — so the transcript file, the compression and the handoff are the ones the
+second press of a manual capture already produces.
+
+**Why:** his message 167128786 picked the first of the candidates I offered at 01:01, and it answers his own objection
+to export-all-tabs at 167107479: "مش كل التابات هتدعم سحب الشات فيه منهم بيحتاج سكرول". The app already captured one
+turn at a time as the page moved; what it lacked was the hand doing the moving.
+
+**Did:**
+
+- `BrowserViewModel.startAutoScrollCapture` — starts the capture if there is none for this tab, drives it, then calls
+  `runExtractAndCompress`, which is the same entry point the Save press uses.
+- `BrowserViewModel.driveAutoScroll` — one upward step per call on `window.__multiAiManualCapture.scroller`, the
+  element the capture script already resolved, so the app scrolls exactly what the observer is watching. Stops on two
+  consecutive "at top" reports (one can be read mid-layout), on 240 steps, or when the page stops answering.
+- `data/settings/CapturePreferences.kt` — the setting, in its own preferences file, default on.
+- `BrowserUiState.autoScrollCaptureEnabled`, `BrowserViewModel.setAutoScrollCaptureEnabled`, the guard in
+  `startAutoScrollCapture`, and the switch in `SettingsScreen`.
+
+**Decided:** the setting is a preference, not a per-run choice. It is a way of treating the page, like dark mode, and
+it does nothing unless a capture is asked for.
+
+**Decided:** the step ceiling exists so a page that never reports the top still ends and saves what it collected. A
+capture that runs forever is worse than a short one.
+
+**Not done:** verified by compiling only. The 380 ms step and the 240-step ceiling are judgement, not measurement; a
+very long conversation could need more steps, and a slow page could lose turns between steps.
+
+**Verified:** `:app:assembleDebug` succeeded.
+
+## r217 — a second tab reviews this tab's answer — 2026-12-18
+
+**State:** the overflow menu has "Second Opinion (Critique This Tab)". It reads the answer in the tab that was open,
+then sends that answer to another tab the user picks, with one instruction: name what is wrong, what is unsupported
+or invented, what is missing, and what you would answer differently. The critic replies in its own tab; nothing comes
+back here and nothing replaces the original answer.
+
+**Why:** his message 167107479: "كمل الاول" — the first of the three candidates I offered at 00:52, and the one that
+tells him which of twenty-one models is actually wrong rather than which is more agreeable.
+
+**Did:**
+
+- `BrowserUiState` — the dialog, the source tab, the picked critic tab, and a sending flag.
+- `BrowserViewModel.openSecondOpinionDialog` / `selectSecondOpinionTarget` / `submitSecondOpinion` — the source is the
+  active tab at the moment the menu item is pressed, and it is shown in the dialog rather than selectable.
+- `BrowserViewModel.buildCritiquePrompt` — the instruction, with the answer capped at 12,000 characters.
+- `BrowserBars` — the menu entry. `BrowserScreen` — the picker dialog.
+
+**Decided:** the source answer is read with the same two tiers the comparison uses, and a source that cannot be read
+says so and sends nothing. Sending an empty review request would make the critic invent an answer to review, which is
+worse than no feature.
+
+**Decided:** the critic's reply stays in the critic's tab. Copying it back would mean choosing where it lands, and the
+comparison view already shows any two answers side by side.
+
+**Not done:** verified by compiling only. No tab was read and no composer filled here.
+
+**Verified:** `:app:assembleDebug` succeeded.
+
+## r216 — text shared from another app lands in the fan-out box — 2026-12-18
+
+**State:** MultiAI now appears in Android's share sheet for plain text. A share opens the app with the fan-out box
+already filled with that text and every tab selected; nothing is sent until the user picks tabs and presses send.
+
+**Why:** his message 166940847 ordered the third of the three gaps. The app accepted only `MAIN`/`LAUNCHER`, so text
+copied in a browser, an email or a chat had to be pasted by hand.
+
+**Did:**
+
+- `AndroidManifest.xml` — a second intent filter on `MainActivity` for `ACTION_SEND` with `text/plain`, and
+  `launchMode="singleTop"` so a share into a running app reaches `onNewIntent` instead of stacking a second task.
+- `MainActivity.handleSharedTextIntent` — reads `EXTRA_TEXT` on create and on new intent.
+- `BrowserViewModel.onSharedTextReceived` — opens the fan-out box with the shared text as the question.
+
+**Decided:** a share never sends by itself. Sharing is a statement about *what*, not about *which model*, and the
+whole point of the fan-out is that the targets are chosen. It also means a mis-share costs nothing.
+
+**Not done:** verified by compiling only; no share sheet was opened here.
+
+**Verified:** `:app:assembleDebug` succeeded.
+
+## r215 — a notice when a background tab finishes answering — 2026-12-18
+
+**State:** when a tab the user is not looking at stops growing, a notification says which tab answered. Tapping it
+opens the app.
+
+**Why:** his message 166940847 ordered the second of the three gaps. With a fan-out running five or ten tabs, the
+answer arrives in tabs nobody is watching, and before this the app had no notification code at all.
+
+**Did:**
+
+- `notify/ReplyNotifier.kt` — one channel, one notification per tab replaced in place, `canPost()` for the Android 13
+  runtime permission, tap opens `MainActivity`.
+- `AndroidManifest.xml` — `POST_NOTIFICATIONS`.
+- `MainActivity` — asks for the permission once, on first launch.
+- `BrowserViewModel` — the trigger: `onChatLengthUpdated` already receives each tab's measured chat length from the
+  page bridge. Growth in a tab that is not active arms a per-tab check; four seconds of no further growth posts the
+  notice. A new growth cancels and re-arms, so a streaming answer posts once, at the end.
+
+**Decided:** "finished" is measured, not guessed. There is no per-provider "generation done" selector to trust across
+twenty-one sites, and the chat length the bridge already reports is the one signal every one of them produces.
+
+**Decided:** one notification per tab rather than per reply. Five tabs answering must not become five entries.
+
+**Not done:** the four-second quiet window is a judgement, not a measurement; a very slow model that pauses longer
+than that mid-answer would post early, and the next growth would post again.
+
+**Verified:** `:app:compileDebugKotlin` succeeded.
+
+## r214 — one question to many tabs, answers side by side — 2026-12-18
+
+**State:** the overflow menu has "Ask Several Tabs at Once (Fan-out)" and "Compare Tab Answers". A fan-out takes
+one question and a set of tabs; every selected tab is moved to its own fresh-chat URL, its composer is filled with
+that same text and its own send button is clicked. Comparison then reads each of those tabs back and shows one block
+per tab, labelled with the tab it came from.
+
+**Why:** his message 166940847, after I named the three gaps in this category: "ابدأ فيهم كلهم بالترتيب". This is the
+first of the three, and it is the defining feature of the category: the app already had a *chain*, which moves one
+conversation from provider to provider, but nothing that asks several models the same thing at the same time.
+
+**Did:**
+
+- `BrowserUiState` — fan-out state: the dialog flag, the question, the target set, the tabs that actually took the
+  send, and the comparison results. It lives in the UI state rather than in the dialog so a rotation mid-send does not
+  lose the targets.
+- `FanOutAnswer` — one tab's answer: label, preset, the extracted markdown, or the reason there is none.
+- `BrowserViewModel.sendPromptToTab` — the per-tab send: wait for a usable composer on the ready-check script, inject
+  with the existing injector, then click that site's own submit button. It returns false instead of throwing, because
+  one uncooperative site must not abort the rest of the fan-out, and the closeout names the tabs that missed.
+- `BrowserViewModel.compareFanOutAnswers` — two tiers, the same two this app already uses: the provider's session API
+  first, then the page's own DOM through the generic extractor. A tab that answers with neither is reported by name;
+  an empty block would read as "the model said nothing", which is a different and wrong claim.
+- `BrowserBars` — the two menu entries. `BrowserScreen` — the question dialog (question field, tab chips, a count, a
+  select-all) and the comparison dialog.
+
+**Decided:** every target starts a *fresh* conversation. Continuing each tab's existing chat would make the answers
+depend on what that tab was already discussing, which defeats the comparison.
+
+**Decided:** the fan-out is sequential, one tab at a time, not parallel. Each step loads a page and waits for a
+composer; firing twenty-one WebView loads at once on a 2 GB phone would get the later ones evicted before they were
+ever read.
+
+**Not done:** verified only by compiling. This box has no Android runtime and no network, so no composer has actually
+been filled here. The first real check is his, on a phone.
+
+**Verified:** `:app:compileDebugKotlin` succeeded.
+
+## r191 — twenty-one web accounts, not five — 2026-12-17
+
+**State:** `AiPreset` carries 21 web AI accounts instead of 5. Every one of them is a normal tab: same scraping,
+same handoff, same dark mode, same cooldown, same everything — because no feature in this app is written per
+provider. A first run opens three of them; the other eighteen are behind the "+" button.
+
+**Why:** his report, in his words: "عاوز اضيف اكبر عدد من حسابات الويب … عشان ما نبقاش مقتصرين علي ٥ مزودين فقط".
+Five accounts is five free quotas, and the whole point of this app for someone who will not pay is having many.
+
+**Did:**
+
+- `AiPreset` — added Grok, Perplexity, Copilot, Le Chat, Qwen Chat, Kimi, Z.ai (GLM), Poe, You.com, Pi, HuggingChat,
+  Cerebras Chat, OpenRouter Chat, Meta AI, Phind and v0, each with its home URL, its fresh-chat URL and an accent
+  colour.
+- `AiPreset.DEFAULT_TABS` — ChatGPT, Claude, Gemini. Before this, `BrowserUiState` built a tab for *every* preset at
+  construction, so twenty-one presets would have opened twenty-one tabs on first launch. The widening must read as a
+  choice, not as a mess.
+- `BrowserBars` — the icon `when` gained an `else -> SmartToy` branch, so the next site added does not need a glyph
+  to compile.
+
+**Decided:** all the new accounts ship with `isStrictQuota = false`. That flag raises the quota alert, and a wrong
+`true` would cry wolf on a site whose limits I have not measured; `false` only means the user hears about a refusal
+when it happens.
+
+**Not done:** the URLs are unverified. This box has no network, so nothing here could open `grok.com` or `poe.com`;
+each is the site's public chat entry point as I know it, and the first one he opens is the first real check. A preset
+whose URL turns out wrong is a one-line fix per site.
+
+**Verified:** `ProviderPresetsTest` 11/0, `:app:assembleDebug` succeeded (21 presets, 63 MB debug APK).
+
 ## r190 — the dark filter measures the page again when it changes — 2026-12-17
 
 **State:** the injected script installs one debounced `MutationObserver` per document and re-runs the measurement
