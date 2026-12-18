@@ -218,6 +218,9 @@ fun BrowserScreen(
                             onToggleLayoutMode = viewModel::toggleNavigationLayout,
                             onToggleSettings = viewModel::toggleSettings,
                             onExtractAndTransfer = viewModel::extractAndTransferActiveTab,
+                            isManualCaptureActive = uiState.isManualCaptureActive,
+                            manualCaptureTurnCount = uiState.manualCaptureTurnCount,
+                            onSaveManualCapture = viewModel::downloadActiveTabAsMarkdown,
                             onOpenFanOut = viewModel::openFanOutDialog,
                             onCompareFanOut = viewModel::compareFanOutAnswers,
                             onSecondOpinion = viewModel::openSecondOpinionDialog,
@@ -542,6 +545,7 @@ fun BrowserScreen(
             onReinject = viewModel::reinjectSavedTranscriptIntoActiveTab,
             onCopyBrief = viewModel::copySavedBrief,
             onExportOrShare = viewModel::exportOrShareSavedTranscript,
+            onMerge = viewModel::mergeSavedTranscripts,
             onDismiss = viewModel::dismissSavedBriefsArchive
         )
     }
@@ -1394,9 +1398,13 @@ private fun SavedBriefsArchiveDialog(
     onReinject: (com.multiai.browser.data.local.ChatTranscriptEntity) -> Unit,
     onCopyBrief: (com.multiai.browser.data.local.ChatTranscriptEntity) -> Unit,
     onExportOrShare: (com.multiai.browser.data.local.ChatTranscriptEntity) -> Unit,
+    onMerge: (com.multiai.browser.data.local.ChatTranscriptEntity, com.multiai.browser.data.local.ChatTranscriptEntity) -> Unit,
     onDismiss: () -> Unit
 ) {
     var selectedTopicFilter by remember { mutableStateOf<String?>("ALL") }
+    var mergeSource by remember {
+        mutableStateOf<com.multiai.browser.data.local.ChatTranscriptEntity?>(null)
+    }
     val filteredTranscripts = remember(transcripts, topics, selectedTopicFilter) {
         if (selectedTopicFilter == null || selectedTopicFilter == "ALL") {
             transcripts
@@ -1499,6 +1507,16 @@ private fun SavedBriefsArchiveDialog(
                                             Text("Export .md", maxLines = 1)
                                         }
                                     }
+                                    // r226: only offered when there is another capture of the same provider to
+                                    // join it with, so the button never opens an empty list.
+                                    if (transcripts.any { it.id != entry.id && it.providerId == entry.providerId }) {
+                                        OutlinedButton(
+                                            onClick = { mergeSource = entry },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text("Merge with another capture of this provider", maxLines = 1)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1512,6 +1530,53 @@ private fun SavedBriefsArchiveDialog(
             }
         }
     )
+
+    // r226: which capture to join it with. Same provider only, newest first, and never the one already picked.
+    val source = mergeSource
+    if (source != null) {
+        val candidates = transcripts
+            .filter { it.id != source.id && it.providerId == source.providerId }
+            .sortedByDescending { it.createdAtEpochMs }
+        AlertDialog(
+            onDismissRequest = { mergeSource = null },
+            title = { Text("Merge into one transcript") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Pick the other capture to join with this one. Turns that appear in both are kept " +
+                            "once, in the order the two files agree on.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 300.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        candidates.forEach { other ->
+                            OutlinedButton(
+                                onClick = {
+                                    onMerge(source, other)
+                                    mergeSource = null
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    formatter.format(java.util.Date(other.createdAtEpochMs)) +
+                                        " · " + other.messageCount + " msgs",
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { mergeSource = null }) { Text("Cancel") }
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1580,12 +1645,17 @@ private fun ManualCaptureHint(
         reachedTop -> "At the top"
         else -> "Scroll up"
     }
+    // r225: a tap saves whatever is captured, at any point in the scroll. His call, and the right one:
+    // reaching the very top is often impossible on a long conversation, and the turns already captured are
+    // already on disk. With nothing captured the tap stays disabled, so an empty save is not offered.
+    val canSave = turnCount > 0 || reachedTop || stalled
     val subtitle = when {
         stalled || reachedTop -> "Tap to save"
+        turnCount > 0 -> "$turnCount turns · tap to save"
         else -> "$turnCount turns"
     }
     Surface(
-        modifier = modifier.clickable(enabled = reachedTop || stalled, onClick = onSave),
+        modifier = modifier.clickable(enabled = canSave, onClick = onSave),
         shape = RoundedCornerShape(50),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f),
         contentColor = MaterialTheme.colorScheme.onSurfaceVariant,

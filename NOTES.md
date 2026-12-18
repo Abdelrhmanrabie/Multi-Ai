@@ -1,3 +1,81 @@
+## r226 — two captures of one conversation become one file — 2026-12-18
+
+**State:** the saved-briefs archive can join two captures of the same provider into one transcript, with the turns
+that appear in both kept once and the order taken from both files together.
+
+**Why:** his message at 15:18, after r225 made a mid-scroll save possible: a conversation saved twice leaves two
+partial files, and neither is a superset of the other. He asked for the merge and rejected appending the second file
+to the first.
+
+**Did:**
+
+- `TranscriptMerger` — splits an assembled transcript back into turn bodies, keys each on its whitespace-stripped
+  text, and merges the two sequences with a longest-common-subsequence pass. A turn both files hold is a fixed point
+  and turns only one file holds are placed relative to those points, so an older capture's turns land above the
+  newer capture's rather than after them. Turns are renumbered and the header says the file is a merge.
+- `BrowserViewModel.mergeSavedTranscripts` — reads both files, merges, writes a new file, inserts a new transcript
+  row. The two source files are left alone: a merge that reads badly can be ignored instead of reconstructed.
+- `SavedBriefsArchiveDialog` — a "Merge with another capture of this provider" button on a row, shown only when such
+  a capture exists, opening a picker of the same provider's other captures, newest first.
+
+**Decided:** a new file rather than an overwrite. The merge is the one step here that can silently reorder a
+conversation, so the original two stay readable next to the result.
+
+**Not done:** the "continue in an existing file" option he asked for afterwards is not in this round, and neither is
+re-attaching the write bridge before a capture starts. Both are next.
+
+**Verified:** `:app:assembleDebug` succeeded. Not run on a device.
+
+## r225 — save the capture from the middle of the scroll — 2026-12-18
+
+**State:** the capture pill saves on a tap at any point, not only at the top. Its subtitle reads "N turns · tap to
+save" while scrolling, and the overflow menu carries "Save Captured Chat (N turns)" for the same action.
+
+**Why:** his message at 14:43: "ضيف امكانية حفظ الشات في منتصف السكرول … يعني مش لازم اطلع لل top". The old behaviour
+was deliberate — the pill's own comment said saving early is a decision rather than an accident — and it is wrong for
+a long conversation, where reaching the very top can mean hundreds of scroll steps for turns that are already on disk.
+
+**Did:**
+
+- `ManualCaptureHint` — the tap is enabled whenever there is something to save (`turnCount > 0` or the top was
+  reached or the capture stalled), and the subtitle says so.
+- `BrowserBars` — a menu entry while a capture is running, because the pill is a small target on the edge of the
+  screen and the menu is where every other action lives.
+- `BrowserScreen` — passes the capture state and the same save action to the bar.
+
+**Decided:** with nothing captured the tap stays disabled. A save that reports "saved nothing" is worse than a tap
+that does not respond, because the user cannot tell the two apart.
+
+**Not done:** not run on a device. The mid-scroll save ends the capture, as the at-the-top save always did; continuing
+after a save would be a second capture session, and nothing here asks for that.
+
+**Verified:** `:app:assembleDebug` succeeded.
+
+## r224 — a capture no longer loses turns when the Java bridge is gone — 2026-12-18
+
+**State:** the capture script keeps every rendered turn it cannot hand to `TranscriptStreamBridge`, and the polling
+loop writes those buffered turns from Kotlin. A capture survives a page reload or a replaced WebView.
+
+**Why:** his screenshot at 14:38, the message r223 added: "The page counted 44 turns but none reached the file, and the
+write bridge was missing from the page." That is the whole failure in one line. The page rendered 44 turns, the
+interface that writes them was not there, and the script's `try { TranscriptStreamBridge.onTurn(...) } catch` swallowed
+the ReferenceError — the count had already been incremented, so the pill said 44 and the file stayed empty. The
+interface is bound to one WebView instance, so a reload or a replaced instance removes it mid-capture.
+
+**Did:**
+
+- `TranscriptExtractor` — `state.pending` buffers a turn whose delivery failed (up to 500, with a dropped counter),
+  the bridge call is guarded by an existence check, and `buildManualCaptureDrainScript()` returns and clears the buffer.
+- `BrowserViewModel.startManualCapturePolling` — drains on every poll through `drainBufferedTurns`, which writes each
+  turn with `transcriptStreamBridge.onTurn(...)`, the same call the bridge would have made.
+
+**Decided:** the bridge stays the fast path when it exists. Buffering every turn would double the payload across the
+JS boundary for the common case to protect the rare one.
+
+**Not done:** not run on a device. If the bridge is present, nothing changes; the new path only runs when it is not.
+
+**Verified:** `:app:assembleDebug` succeeded.
+
 ## r223 — a failed capture says which side failed — 2026-12-18
 
 **State:** when a manual capture saves nothing, the message now carries two facts: how many turns the page itself

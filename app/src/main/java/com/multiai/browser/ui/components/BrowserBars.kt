@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -115,6 +116,9 @@ fun BrowserTopAddressBar(
     onToggleLayoutMode: () -> Unit,
     onToggleSettings: () -> Unit,
     onExtractAndTransfer: () -> Unit = {},
+    isManualCaptureActive: Boolean = false,
+    manualCaptureTurnCount: Int = 0,
+    onSaveManualCapture: () -> Unit = {},
     onOpenFanOut: () -> Unit = {},
     onCompareFanOut: () -> Unit = {},
     onSecondOpinion: () -> Unit = {},
@@ -340,6 +344,18 @@ fun BrowserTopAddressBar(
                                 onExtractAndTransfer()
                             }
                         )
+                        if (isManualCaptureActive) {
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Save, contentDescription = null)
+                                },
+                                text = { Text("Save Captured Chat ($manualCaptureTurnCount turns)") },
+                                onClick = {
+                                    isOverflowMenuExpanded = false
+                                    onSaveManualCapture()
+                                }
+                            )
+                        }
                         DropdownMenuItem(
                             enabled = !isBusy,
                             leadingIcon = {

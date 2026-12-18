@@ -3231,7 +3231,12 @@ object TranscriptExtractor {
                   lastError: '',
                   seq: 0,
                   keys: {},
-                  hashes: {}
+                  hashes: {},
+                  // r224: turns the page could not hand to the Java bridge. The bridge is bound to one
+                  // WebView instance and a reload or a replaced instance takes it away, so a turn that
+                  // cannot be delivered is kept here and drained by the polling loop instead of dropped.
+                  pending: [],
+                  pendingDropped: 0
                 };
                 window.__multiAiManualCapture = state;
 
@@ -3336,10 +3341,24 @@ object TranscriptExtractor {
                     try {
                       position = Math.round((node.getBoundingClientRect().top - scrollerRect.top) + rawTop());
                     } catch (_) {}
+                    var payload = JSON.stringify(rendered);
+                    var delivered = false;
                     try {
-                      TranscriptStreamBridge.onTurn(SESSION, state.count, position, JSON.stringify(rendered));
+                      if (typeof TranscriptStreamBridge !== 'undefined' && TranscriptStreamBridge &&
+                          typeof TranscriptStreamBridge.onTurn === 'function') {
+                        TranscriptStreamBridge.onTurn(SESSION, state.count, position, payload);
+                        delivered = true;
+                      }
                     } catch (e) {
                       state.lastError = String(e);
+                    }
+                    if (!delivered) {
+                      // r224: the page keeps the turn so the polling loop can write it from Kotlin.
+                      if (state.pending.length < 500) {
+                        state.pending.push({ seq: state.count, position: position, turn: payload });
+                      } else {
+                        state.pendingDropped += 1;
+                      }
                     }
                   }
                   state.atTop = distanceFromTop() <= 2;
@@ -3404,6 +3423,26 @@ object TranscriptExtractor {
     """.trimIndent()
 
     /** Stops the watchers and reports the final counters. The file is not touched. */
+    /**
+     * r224: hands the buffered turns to Kotlin and clears them.
+     *
+     * The capture script writes through a Java bridge bound to one WebView instance. When that instance is
+     * replaced the bridge is gone, the page keeps counting, and every turn is lost at the write. This is the
+     * path that does not depend on the bridge being present: the page buffers, Kotlin drains and writes.
+     */
+    fun buildManualCaptureDrainScript(): String = """
+        (function() {
+          try {
+            var s = window.__multiAiManualCapture;
+            if (!s || !s.pending || !s.pending.length) return JSON.stringify({ turns: [] });
+            var out = s.pending.splice(0, s.pending.length);
+            return JSON.stringify({ turns: out, dropped: s.pendingDropped || 0 });
+          } catch (e) {
+            return JSON.stringify({ turns: [], error: String(e) });
+          }
+        })()
+    """.trimIndent()
+
     fun buildManualCaptureStopScript(): String = """
         (function() {
           var s = window.__multiAiManualCapture;

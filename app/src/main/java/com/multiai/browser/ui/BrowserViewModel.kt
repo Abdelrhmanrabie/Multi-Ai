@@ -1245,6 +1245,58 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _snackbarEvents.tryEmit("Copied saved brief (${transcript.providerLabel})")
     }
 
+    /**
+     * r226: joins two saved captures of the same conversation. The merged file is saved as a new transcript and
+     * both sources stay where they are, so a merge that reads badly can be ignored instead of reconstructed.
+     */
+    fun mergeSavedTranscripts(first: ChatTranscriptEntity, second: ChatTranscriptEntity) {
+        viewModelScope.launch {
+            val merged = withContext(Dispatchers.IO) {
+                runCatching {
+                    val a = File(first.transcriptFilePath).readText(Charsets.UTF_8)
+                    val b = File(second.transcriptFilePath).readText(Charsets.UTF_8)
+                    val header = "## " + first.providerLabel + " · merged capture\n\n" +
+                        "> Merged from two captures on " +
+                        java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US)
+                            .format(java.util.Date()) + ".\n\n"
+                    val result = com.multiai.browser.scraper.TranscriptMerger.merge(a, b, header)
+                    val dir = File(getApplication<Application>().filesDir, "transcripts").apply { mkdirs() }
+                    val target = File(dir, "transcript_merged_" + System.currentTimeMillis() + ".md")
+                    target.writeText(result.markdown, Charsets.UTF_8)
+                    result to target
+                }.getOrNull()
+            }
+            if (merged == null) {
+                _snackbarEvents.tryEmit("Could not merge: one of the files could not be read.")
+                return@launch
+            }
+            val (result, file) = merged
+            val now = System.currentTimeMillis()
+            val entity = ChatTranscriptEntity(
+                providerId = first.providerId,
+                providerLabel = first.providerLabel,
+                sourceUrl = first.sourceUrl,
+                pageTitle = first.pageTitle,
+                messageCount = result.turnCount,
+                codeBlockCount = 0,
+                transcriptFilePath = file.absolutePath,
+                previewText = result.markdown.take(500),
+                rawTranscriptPath = "",
+                handoffBriefPath = null,
+                handoffBriefContent = null,
+                publicDownloadUri = null,
+                publicHandoffUri = null,
+                hopNumber = first.hopNumber,
+                createdAtEpochMs = now
+            )
+            withContext(Dispatchers.IO) { transcriptDao.insert(entity) }
+            _snackbarEvents.tryEmit(
+                "Merged into one transcript: ${result.turnCount} turns, " +
+                    "${result.addedFromSecond} added from the second capture."
+            )
+        }
+    }
+
     fun exportOrShareSavedTranscript(transcript: ChatTranscriptEntity) {
         val suggestedName = transcriptExporter.buildChatMarkdownFileName(
             providerName = transcript.providerLabel,
@@ -2708,10 +2760,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         manualCapturePollJob?.cancel()
         manualCapturePollJob = viewModelScope.launch(Dispatchers.Main) {
             val statusScript = TranscriptExtractor.buildManualCaptureStatusScript()
+            val drainScript = TranscriptExtractor.buildManualCaptureDrainScript()
             var unansweredPolls = 0
             var stallReported = false
             while (true) {
                 delay(2_000L)
+                // r224: write anything the page could not hand to the Java bridge. This is what makes a
+                // capture survive a reload or a replaced WebView, which used to lose every buffered turn.
+                drainBufferedTurns(tabId, drainScript)
                 val raw = webViewPool.evaluateJavascriptAsync(tabId, statusScript)
                 val status = parseEvalJsonObject(raw ?: "")
                 if (status == null) {
@@ -2754,6 +2810,29 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     return@launch
                 }
             }
+        }
+    }
+
+    /**
+     * r224: drains the turns the page buffered because it could not reach the Java bridge, and writes
+     * them through the same session the bridge would have used.
+     */
+    private suspend fun drainBufferedTurns(tabId: String, drainScript: String) {
+        val session = manualCaptureSession ?: return
+        if (session.tabId != tabId) return
+        val raw = runCatching { webViewPool.evaluateJavascriptAsync(tabId, drainScript) }.getOrNull() ?: return
+        val obj = parseEvalJsonObject(raw) ?: return
+        val turns = obj.optJSONArray("turns") ?: return
+        if (turns.length() == 0) return
+        for (i in 0 until turns.length()) {
+            val turn = turns.optJSONObject(i) ?: continue
+            val payload = turn.optString("turn").takeIf { it.isNotBlank() } ?: continue
+            transcriptStreamBridge.onTurn(
+                session.sessionId,
+                turn.optInt("seq", 0),
+                turn.optInt("position", 0),
+                payload
+            )
         }
     }
 
