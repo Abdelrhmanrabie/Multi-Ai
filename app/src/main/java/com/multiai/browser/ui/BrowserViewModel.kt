@@ -2691,6 +2691,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         withContext(Dispatchers.IO) {
             transcriptStreamBridge.startSession(sessionId, destPath)
         }
+        // r227: the interface is bound to one WebView instance, and the instance this tab is on now may not be
+        // the one that was wired before. Removing first makes the re-add unconditional instead of a duplicate
+        // registration, then the page is asked whether it can see the object. The capture still works without it
+        // (r224 buffers), but with it every turn takes the fast path and the count matches the file.
+        webViewPool.removeJavascriptInterface(tabId, "TranscriptStreamBridge")
         webViewPool.addJavascriptInterface(tabId, transcriptStreamBridge, "TranscriptStreamBridge")
 
         // Install the per-turn renderer first. It is the extraction script's own code, so a turn
@@ -2856,6 +2861,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 "typeof window.TranscriptStreamBridge !== 'undefined' && window.TranscriptStreamBridge !== null"
             )
         }.getOrNull()?.trim() == "true"
+
+        // r228: one last drain before the stop. The polling loop runs every two seconds, so whatever the page
+        // buffered since the last poll would otherwise be closed out of the session and lost, which is the same failure
+        // r224 was written to prevent, in the window between the final poll and Save.
+        drainBufferedTurns(session.tabId, TranscriptExtractor.buildManualCaptureDrainScript())
 
         val stopRaw = webViewPool.evaluateJavascriptAsync(
             session.tabId,
@@ -3165,10 +3175,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     )
                 } else {
                     withContext(Dispatchers.IO) {
+                        // r229: a manual capture is the case he saves on purpose, so it is the one that must
+                        // reach Documents/MultiAI. It used to be written to internal storage only.
                         transcriptExporter.exportMarkdown(
                             markdownContent = transcript.markdownContent,
                             timestampMs = timestampMs,
-                            publishToDownloads = false
+                            publishToDownloads = true
                         )
                     }
                 }

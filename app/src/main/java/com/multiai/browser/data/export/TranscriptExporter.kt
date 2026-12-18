@@ -141,7 +141,7 @@ class TranscriptExporter(private val appContext: Context) {
         internalFile.writeText(content, Charsets.UTF_8)
 
         val publicUri = if (publishToDownloads) {
-            writeBytesToPublicDownloads(fileName, mimeType, content.toByteArray(Charsets.UTF_8))
+            writeTextToPublicDocuments(fileName, mimeType, content.toByteArray(Charsets.UTF_8))
         } else {
             null
         }
@@ -151,6 +151,56 @@ class TranscriptExporter(private val appContext: Context) {
             internalFilePath = internalFile.absolutePath,
             publicDownloadUri = publicUri
         )
+    }
+
+    /**
+     * r229: transcripts land in Documents/MultiAI, not Downloads.
+     *
+     * Downloads is a junk drawer on a phone; Documents is where a person looks for a file they made. On API 29+
+     * this is a MediaStore insert with a RELATIVE_PATH, so no permission is asked for and nothing is exposed
+     * beyond this app's own folder. Below 29 the platform has no scoped storage, so the folder is written
+     * directly and the caller must hold WRITE_EXTERNAL_STORAGE.
+     */
+    private fun writeTextToPublicDocuments(
+        fileName: String,
+        mimeType: String,
+        bytes: ByteArray
+    ): String? {
+        val relativeDir = Environment.DIRECTORY_DOCUMENTS + "/" + DOCUMENTS_FOLDER
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val resolver = appContext.contentResolver
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, relativeDir)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            val uri = resolver.insert(collection, values) ?: return null
+            try {
+                val stream = resolver.openOutputStream(uri)
+                    ?: error("Unable to open MediaStore output stream")
+                stream.use { out -> out.write(bytes) }
+                val published = ContentValues().apply {
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                }
+                resolver.update(uri, published, null, null)
+                return uri.toString()
+            } catch (_: Exception) {
+                runCatching { resolver.delete(uri, null, null) }
+                return null
+            }
+        }
+        return runCatching {
+            @Suppress("DEPRECATION")
+            val documentsDir = Environment.getExternalStoragePublicDirectory(
+                Environment.DIRECTORY_DOCUMENTS
+            ).apply { mkdirs() }
+            val appDir = File(documentsDir, DOCUMENTS_FOLDER).apply { mkdirs() }
+            val outFile = File(appDir, fileName)
+            outFile.writeBytes(bytes)
+            outFile.toURI().toString()
+        }.getOrNull()
     }
 
     private fun writeBytesToPublicDownloads(
@@ -199,6 +249,9 @@ class TranscriptExporter(private val appContext: Context) {
     }
 
     companion object {
+        /** r229: the folder transcripts are published into, under Documents. */
+        const val DOCUMENTS_FOLDER = "MultiAI"
+
         /** The timestamp format both the file name and the provenance line use. */
         fun timestampString(timestampMs: Long = System.currentTimeMillis()): String =
             SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(timestampMs))

@@ -70,6 +70,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -124,6 +127,43 @@ fun BrowserScreen(
             delay(30_000L)
             nowEpochMs = System.currentTimeMillis()
         }
+    }
+
+    // r229: below API 29 the platform has no scoped storage, so writing into Documents/MultiAI needs the
+    // storage permission. It is asked once, on first composition, and only on those devices; API 29+ never
+    // sees this and is never asked for anything.
+    val permissionContext = androidx.compose.ui.platform.LocalContext.current
+    val storagePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { }
+    LaunchedEffect(Unit) {
+        if (android.os.Build.VERSION.SDK_INT <= android.os.Build.VERSION_CODES.P) {
+            val granted = ContextCompat.checkSelfPermission(
+                permissionContext,
+                android.Manifest.permission.WRITE_EXTERNAL_STORAGE
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                storagePermissionLauncher.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            }
+        }
+    }
+
+    // r230: after a capture is saved, offer to join it with an earlier capture of the same provider. He asked
+    // to be given the choice between continuing the old file and starting a new one; the capture itself stays
+    // untouched, and the merge is the r226 machinery, so nothing here can lose a turn either way.
+    var lastSeenTranscriptId by remember { mutableStateOf<Long?>(null) }
+    var mergeOffer by remember {
+        mutableStateOf<Pair<com.multiai.browser.data.local.ChatTranscriptEntity, com.multiai.browser.data.local.ChatTranscriptEntity>?>(null)
+    }
+    LaunchedEffect(uiState.savedTranscripts) {
+        val newest = uiState.savedTranscripts.maxByOrNull { it.createdAtEpochMs }
+        val previous = lastSeenTranscriptId
+        lastSeenTranscriptId = newest?.id
+        if (newest == null || previous == null || newest.id == previous) return@LaunchedEffect
+        val earlier = uiState.savedTranscripts
+            .filter { it.id != newest.id && it.providerId == newest.providerId }
+            .maxByOrNull { it.createdAtEpochMs }
+        if (earlier != null) mergeOffer = newest to earlier
     }
 
     LaunchedEffect(viewModel) {
@@ -535,6 +575,31 @@ fun BrowserScreen(
             onSummarizeOnly = viewModel::summarizeFromLongChatAlert,
             onExtractAndTransfer = viewModel::extractAndTransferFromLongChatAlert,
             onDismiss = viewModel::dismissLongChatAlert
+        )
+    }
+
+    mergeOffer?.let { (newer, earlier) ->
+        val whenText = java.text.SimpleDateFormat("MMM d, HH:mm", java.util.Locale.US)
+            .format(java.util.Date(earlier.createdAtEpochMs))
+        AlertDialog(
+            onDismissRequest = { mergeOffer = null },
+            title = { Text("Join this capture with the earlier one?") },
+            text = {
+                Text(
+                    "You saved a capture of " + newer.providerLabel + ", and there is an earlier one from " +
+                        whenText + " with " + earlier.messageCount + " turns. Joining keeps every turn once, " +
+                        "in the order the two files agree on. Both files stay as they are."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.mergeSavedTranscripts(newer, earlier)
+                    mergeOffer = null
+                }) { Text("Join them") }
+            },
+            dismissButton = {
+                TextButton(onClick = { mergeOffer = null }) { Text("Keep separate") }
+            }
         )
     }
 

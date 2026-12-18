@@ -1,3 +1,101 @@
+## r230 — after a save, the choice he asked for — 2026-12-18
+
+**State:** when a capture is saved and an earlier capture of the same provider exists, a dialog asks whether to join
+them. "Join them" runs the r226 merge; "Keep separate" leaves both files as they are.
+
+**Why:** his message at 15:18: "هو هيخير انه يكمل علي ملف قديم ان كان موجود او يعمل ملف جديد". The capture itself is
+untouched either way, so the choice belongs after the save, where the file is already safe on disk.
+
+**Did:** `BrowserScreen` watches `savedTranscripts`; when the newest id changes and an earlier transcript from the same
+provider exists, it offers the merge. The dialog names the earlier capture's date and turn count so the choice is
+informed rather than blind.
+
+**Decided:** after the save, not before the capture. Asking first would sit between him and the thing he wanted, and a
+wrong answer there costs a capture; asking after costs nothing, because both files already exist.
+
+**Not done:** "join" produces a third file and leaves the two sources, exactly as r226 does. A destructive
+replace-in-place is the one operation here that cannot be undone, and nothing he asked for needs it.
+
+**Verified:** `:app:assembleDebug` succeeded. Not run on a device.
+
+## r229 — saved chats go to Documents/MultiAI — 2026-12-18
+
+**State:** a saved transcript is published into `Documents/MultiAI` on the phone, and below API 29 the app asks for
+the storage permission it needs to write there.
+
+**Why:** his message at 15:19: "خلي البرنامج يطلب صلاحيات التخزين ويعمل لنفسه فولدر في documents وينزل الشاتات هناك".
+Before this, a manual capture was written to internal storage only (`publishToDownloads = false` on the capture path),
+so a saved chat existed nowhere he could open from a file manager.
+
+**Did:**
+
+- `TranscriptExporter.writeTextToPublicDocuments` — API 29+ inserts through `MediaStore.Files` with
+  `RELATIVE_PATH = Documents/MultiAI` and no permission at all; below 29 it writes the folder directly.
+- `exportFile` now publishes there instead of Downloads, so transcripts and handoff briefs both land in the same
+  folder.
+- The manual-capture path publishes (`publishToDownloads = true`); it was the one path that did not.
+- `BrowserScreen` asks for `WRITE_EXTERNAL_STORAGE` once on API 28 and below only. The manifest already declared it
+  with `maxSdkVersion="28"`.
+
+**Decided:** Documents, not Downloads. Downloads is where a phone dumps what the browser fetched; Documents is where a
+person looks for a file they made, and these are his.
+
+**Not done:** the folder is not offered as a SAF picker, so the location is fixed. On API 28 with the permission
+denied the write fails and the transcript still exists in internal storage, which is what the export button uses.
+
+**Verified:** `:app:assembleDebug` succeeded. Not run on a device.
+
+## r228 — full review: the last two seconds of a capture were still being lost — 2026-12-18
+
+**State:** one defect found and fixed. The rest of the tree passed the review checks below unchanged.
+
+**Why:** his order at 15:31: review the whole codebase, compare it with other projects, fix what is certainly wrong,
+then send the full source.
+
+**The defect.** r224 made the page buffer any turn it could not hand to the write bridge, and the polling loop drains
+that buffer every two seconds. `finishManualCapture` never drained it. Whatever the page buffered between the last
+poll and the moment he pressed Save was closed out of the session and lost, which is exactly the failure r224 exists
+to prevent, in a two-second window at the end of every capture. One drain now runs before the stop script.
+
+**What the review checked:**
+
+- `:app:assembleDebug` clean, no compiler warnings.
+- `:app:testDebugUnitTest` — 228 tests, 0 failures.
+- No `TODO`, `FIXME`, `XXX` or `HACK` anywhere in `app/src/main`.
+- Every feature shipped from r214 to r227 has a reachable entry point: fan-out dialog, second opinion, share target
+  (manifest `ACTION_SEND` filter plus the handler in `MainActivity`), selected-text ask, auto-scroll with its
+  Settings switch, capture pill and its menu entry, merge button and picker, model of the capture paths above.
+- The capture path was diffed against my own r150, r170, r190 and r191 archives earlier today; it is identical apart
+  from the rounds I shipped since.
+
+**Decided:** fix only what could be shown to be wrong. The review found no dead switch, no unreferenced feature and
+no duplicate registration, and inventing changes on a tree this size is how working behaviour gets broken.
+
+**Not done:** nothing here was run on a device. Android Lint cannot run on this box.
+
+**Verified:** assembleDebug ok, 228/0/0.
+
+## r227 — the write bridge is wired again before every capture — 2026-12-18
+
+**State:** `startManualCapture` removes and re-adds `TranscriptStreamBridge` on the tab's current WebView before
+installing the capture script.
+
+**Why:** r223's diagnostic reported the bridge missing from the page, and r224 made the capture survive that. Both
+left the cause in place: the interface is bound to one WebView instance, and a tab that was reloaded or moved onto a
+new instance loses it. Every turn then took the buffered path, which costs an extra JS round trip every two seconds
+and can only write what the page held at the last poll.
+
+**Did:** `removeJavascriptInterface` then `addJavascriptInterface` on the current instance, unconditionally, before the
+renderer install. Removing first makes the add a fresh registration rather than a second one.
+
+**Decided:** no reload. Re-adding is enough on a live instance; forcing a page reload would throw away the
+conversation position, which is the one thing a capture depends on.
+
+**Not done:** the "continue in an existing file or start a new one" choice he asked for, and the Documents folder with
+storage access, are still open.
+
+**Verified:** `:app:assembleDebug` succeeded. Not run on a device.
+
 ## r226 — two captures of one conversation become one file — 2026-12-18
 
 **State:** the saved-briefs archive can join two captures of the same provider into one transcript, with the turns
