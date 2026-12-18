@@ -160,8 +160,22 @@ fun BrowserScreen(
         val previous = lastSeenTranscriptId
         lastSeenTranscriptId = newest?.id
         if (newest == null || previous == null || newest.id == previous) return@LaunchedEffect
+        // r231: the same conversation, not merely the same provider. Two chats on ChatGPT share a provider and
+        // nothing else, and joining them would produce one file that reads like a single conversation — the
+        // worst possible artifact for something whose whole job is fidelity. The conversation is identified by
+        // its URL, with the query and fragment removed; when neither side recorded a URL, the page title has to
+        // match before an offer is made at all.
+        fun conversationKey(url: String, title: String): String {
+            val clean = url.substringBefore('#').substringBefore('?').trimEnd('/')
+            return if (clean.isNotBlank()) clean.lowercase() else "title:" + title.trim().lowercase()
+        }
+        val newestKey = conversationKey(newest.sourceUrl, newest.pageTitle)
         val earlier = uiState.savedTranscripts
-            .filter { it.id != newest.id && it.providerId == newest.providerId }
+            .filter {
+                it.id != newest.id &&
+                    it.providerId == newest.providerId &&
+                    conversationKey(it.sourceUrl, it.pageTitle) == newestKey
+            }
             .maxByOrNull { it.createdAtEpochMs }
         if (earlier != null) mergeOffer = newest to earlier
     }
@@ -1627,9 +1641,12 @@ private fun SavedBriefsArchiveDialog(
                                 },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
+                                // r231: the date and the turn count cannot tell two chats on the same provider
+                                // apart, and picking the wrong one is not visible until the merged file is read.
                                 Text(
-                                    formatter.format(java.util.Date(other.createdAtEpochMs)) +
-                                        " · " + other.messageCount + " msgs",
+                                    (other.pageTitle.take(40).ifBlank { "Untitled conversation" }) + " · " +
+                                        formatter.format(java.util.Date(other.createdAtEpochMs)) + " · " +
+                                        other.messageCount + " msgs",
                                     maxLines = 1
                                 )
                             }

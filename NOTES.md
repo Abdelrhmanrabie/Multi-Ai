@@ -1,3 +1,32 @@
+## r231 — the merge offer was matching the provider, not the conversation — 2026-12-18
+
+**State:** the r230 offer only appears when the earlier capture is the same conversation, identified by URL with the
+query and fragment stripped, or by page title when neither side recorded a URL. The r226 picker labels each candidate
+with its conversation title, and a merged file names both sources in its header.
+
+**Why:** raised against r230 as a correctness risk, and it was one. r230 matched on `providerId` alone. On an app built
+for several tabs and accounts on one provider, the "earlier capture" could be an entirely different chat — two ChatGPT
+conversations share a provider and nothing else. Joining them would produce a single file that reads as one
+conversation, in the artifact whose whole job is fidelity, and it could be handed off later as that conversation.
+
+**Did:**
+
+- `BrowserScreen` — the automatic offer now requires the same conversation key: `sourceUrl` with query and fragment
+  removed, or the page title when no URL was recorded.
+- The r226 picker shows each candidate's page title, date and turn count, because a date and a turn count cannot tell
+  two chats apart and the wrong pick is invisible until the merged file is read.
+- `mergeSavedTranscripts` writes both source titles into the merged header, so an explicit cross-chat merge (which the
+  picker still allows on purpose) is recorded rather than silent.
+
+**Decided:** the explicit picker stays per-provider. There the user is choosing by hand with the title in front of him,
+and narrowing the list would hide captures he may deliberately want side by side. Only the automatic offer needs a
+guard, because it makes the choice for him.
+
+**Not done:** no device test. The same-conversation key depends on `sourceUrl` being recorded per capture, which it is
+(`sourceUrl = session.sourceUrl` in both capture paths).
+
+**Verified:** `:app:assembleDebug` succeeded.
+
 ## r230 — after a save, the choice he asked for — 2026-12-18
 
 **State:** when a capture is saved and an earlier capture of the same provider exists, a dialog asks whether to join

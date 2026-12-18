@@ -1255,7 +1255,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 runCatching {
                     val a = File(first.transcriptFilePath).readText(Charsets.UTF_8)
                     val b = File(second.transcriptFilePath).readText(Charsets.UTF_8)
+                    // r231: both conversations are named in the file. If two different chats ever reach a merge
+                    // through the explicit picker, the artifact says so instead of quietly reading as one.
                     val header = "## " + first.providerLabel + " · merged capture\n\n" +
+                        "> First capture: " + first.pageTitle.ifBlank { first.sourceUrl } + "\n" +
+                        "> Second capture: " + second.pageTitle.ifBlank { second.sourceUrl } + "\n\n" +
                         "> Merged from two captures on " +
                         java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US)
                             .format(java.util.Date()) + ".\n\n"
