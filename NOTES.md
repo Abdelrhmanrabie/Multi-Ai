@@ -1,3 +1,27 @@
+## r223 — a failed capture says which side failed — 2026-12-18
+
+**State:** when a manual capture saves nothing, the message now carries two facts: how many turns the page itself
+counted, and whether the write bridge was still present in the page. Three different failures used to produce one
+sentence.
+
+**Why:** his report at 14:10 and 14:20: capture returns 0 turns on every provider he tried, and "حتي لو لقي turns
+بيكتب انه ملقاش حاجه" — the pill counts turns and the save still reports nothing. I diffed the capture path against
+my own zips r150, r170, r190 and r191: `startManualCapture`, `finishManualCapture`, the polling loop, the stream
+bridge and the whole extractor are byte-identical to now, so this is not a regression I introduced in a later round.
+The save path reads a file the page writes through a JavaScript interface; a reload or a replaced WebView takes that
+interface away and the page keeps counting into nothing, which is the shape his sentence describes.
+
+**Did:** `finishManualCapture` asks the page whether `TranscriptStreamBridge` is reachable and reads the page's own
+`captured` count from the stop script, then composes the failure sentence from both. Nothing else changed.
+
+**Decided:** report before repairing. Re-attaching the interface is the obvious next step, but attaching it after the
+fact does not bring back the turns the page already counted and dropped, so the first job is to learn which side is
+empty. A fix aimed at the wrong side would look like progress and change nothing.
+
+**Not done:** no repair yet. Nothing here was run on a device; the numbers are what the next attempt will show.
+
+**Verified:** `:app:assembleDebug` succeeded.
+
 ## r222 — a site with no profile is no longer scraped with ChatGPT's selectors — 2026-12-18
 
 **State:** `assets/scraper_profiles.json` carries a sixth profile, `generic`, and `getProfile` falls back to it

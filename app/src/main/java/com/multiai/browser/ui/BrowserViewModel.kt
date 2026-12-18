@@ -2767,6 +2767,17 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         manualCapturePollJob?.cancel()
         manualCapturePollJob = null
 
+        // r223: whether the page could still reach the bridge that writes the spool file. A reload or a
+        // replaced WebView takes the interface with it, and the page then keeps counting turns that never
+        // reach disk — which is exactly the "it found turns and still says it saved nothing" report. The
+        // number the page believes is read here so the failure can name both sides.
+        val bridgeAlive = runCatching {
+            webViewPool.evaluateJavascriptAsync(
+                session.tabId,
+                "typeof window.TranscriptStreamBridge !== 'undefined' && window.TranscriptStreamBridge !== null"
+            )
+        }.getOrNull()?.trim() == "true"
+
         val stopRaw = webViewPool.evaluateJavascriptAsync(
             session.tabId,
             TranscriptExtractor.buildManualCaptureStopScript()
@@ -2774,6 +2785,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val stopObj = parseEvalJsonObject(stopRaw ?: "")
         val reachedTop = stopObj?.optBoolean("reachedTop", false) ?: false
         val limitReached = stopObj?.optBoolean("limitReached", false) ?: false
+        val pageTurnCount = stopObj?.optInt("captured", -1) ?: -1
         webViewPool.removeJavascriptInterface(session.tabId, "TranscriptStreamBridge")
         val summary = withContext(Dispatchers.IO) {
             transcriptStreamBridge.closeSession(session.sessionId)
@@ -2788,10 +2800,22 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
 
         if (summary == null || summary.turns == 0) {
-            _snackbarEvents.tryEmit(
-                "Manual capture saved nothing: no turns were captured. Scroll through the " +
-                    "conversation and press Save again."
-            )
+            // r223: name the side that failed instead of the same sentence for every cause. The page's own
+            // count and the bridge's presence are the two facts that separate "the selectors found nothing"
+            // from "the turns were found and never written".
+            val detail = buildString {
+                append("Manual capture saved nothing. ")
+                if (pageTurnCount > 0) {
+                    append("The page counted ").append(pageTurnCount).append(" turns but none reached the file")
+                    if (!bridgeAlive) append(", and the write bridge was missing from the page")
+                    append(".")
+                } else {
+                    append("The turn selector matched nothing on this page")
+                    if (!bridgeAlive) append(", and the write bridge was missing too")
+                    append(".")
+                }
+            }
+            _snackbarEvents.tryEmit(detail)
             return null
         }
 
