@@ -104,11 +104,15 @@ private fun renderInlineMarkdown(
 fun MarkdownMessageView(
     text: String,
     onCopyCode: (language: String, code: String) -> Unit,
+    textScale: Float = 1f,
     modifier: Modifier = Modifier
 ) {
     val blocks = remember(text) { MarkdownParser.parse(text) }
     val inlineCodeBg = MaterialTheme.colorScheme.surfaceContainerHighest
     val linkColor = MaterialTheme.colorScheme.primary
+    val bodyStyle = MaterialTheme.typography.bodyMedium.let { style ->
+        if (textScale == 1f) style else style.copy(fontSize = style.fontSize * textScale, lineHeight = style.lineHeight * textScale)
+    }
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -131,7 +135,7 @@ fun MarkdownMessageView(
                     text = remember(block.text, inlineCodeBg, linkColor) {
                         renderInlineMarkdown(block.text, inlineCodeBg, linkColor)
                     },
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = bodyStyle,
                     color = MaterialTheme.colorScheme.onSurface
                 )
 

@@ -26,7 +26,8 @@ data class BroadcastAnswer(
     val target: BroadcastTarget,
     val state: BroadcastState,
     val answer: String,
-    val reason: String
+    val reason: String,
+    val latencyMs: Long = 0L
 ) {
     val stateLabel: String get() = state.name.lowercase()
 }
@@ -38,7 +39,8 @@ data class BroadcastResult(
     val answer: String,
     val reason: String = "",
     /** r294: the broadcast's deadline cut this tab's wait short, so [answer] is whatever had arrived. */
-    val timedOut: Boolean = false
+    val timedOut: Boolean = false,
+    val latencyMs: Long = 0L
 )
 
 data class BroadcastRun(
@@ -53,6 +55,12 @@ data class BroadcastRun(
     val timedOutCount: Int get() = answers.count { it.state == BroadcastState.TIMED_OUT }
     val answeredCount: Int get() = answers.count { it.state == BroadcastState.ANSWERED }
     val silentCount: Int get() = answers.size - answeredCount
+
+    fun fastestAnsweredTabId(): String? = answers
+        .filter { it.state == BroadcastState.ANSWERED && it.latencyMs > 0L }
+        .minByOrNull { it.latencyMs }
+        ?.target
+        ?.tabId
 
     /** The one line a person reads first. */
     fun summaryLine(): String =
@@ -156,7 +164,8 @@ object Broadcast {
                     answer = result.answer,
                     reason = result.reason.ifBlank {
                         "the broadcast stopped at its time limit while this provider was still answering"
-                    }
+                    },
+                    latencyMs = result.latencyMs
                 )
                 result == null && stoppedAtDeadline -> BroadcastAnswer(
                     target = target,
@@ -174,19 +183,22 @@ object Broadcast {
                     target = target,
                     state = BroadcastState.FAILED,
                     answer = "",
-                    reason = result.reason.ifBlank { "the prompt could not be put in this tab" }
+                    reason = result.reason.ifBlank { "the prompt could not be put in this tab" },
+                    latencyMs = result.latencyMs
                 )
                 result.answer.isBlank() -> BroadcastAnswer(
                     target = target,
                     state = BroadcastState.EMPTY,
                     answer = "",
-                    reason = result.reason.ifBlank { "the prompt was sent, and no answer was read back" }
+                    reason = result.reason.ifBlank { "the prompt was sent, and no answer was read back" },
+                    latencyMs = result.latencyMs
                 )
                 else -> BroadcastAnswer(
                     target = target,
                     state = BroadcastState.ANSWERED,
                     answer = result.answer,
-                    reason = ""
+                    reason = "",
+                    latencyMs = result.latencyMs
                 )
             }
         }

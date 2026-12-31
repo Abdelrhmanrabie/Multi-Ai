@@ -171,6 +171,8 @@ import com.multiai.browser.data.compare.ProviderArenaStanding
 import com.multiai.browser.data.compare.SavedCompareRecord
 import com.multiai.browser.data.export.MultiFormatExporter
 import com.multiai.browser.data.settings.AppLanguage
+import com.multiai.browser.data.settings.ConversationBookmark
+import com.multiai.browser.data.settings.ConversationBookmarkStore
 import com.multiai.browser.data.settings.SystemPersona
 import com.multiai.browser.data.settings.SystemPersonaStore
 import com.multiai.browser.data.settings.SystemPersonas
@@ -986,6 +988,13 @@ class BrowserViewModel(application: Application) :
     )
     val activePersona: StateFlow<SystemPersona> = _activePersona.asStateFlow()
 
+    private val _customPersonaInstruction = MutableStateFlow(personaStore.customInstruction())
+    val customPersonaInstruction: StateFlow<String> = _customPersonaInstruction.asStateFlow()
+
+    private val bookmarkStore = ConversationBookmarkStore(application.applicationContext)
+    private val _bookmarks = MutableStateFlow(bookmarkStore.load())
+    val bookmarks: StateFlow<List<ConversationBookmark>> = _bookmarks.asStateFlow()
+
     @Volatile
     private var isAppInForeground: Boolean = true
     private var promptQueueJob: Job? = null
@@ -1132,8 +1141,14 @@ class BrowserViewModel(application: Application) :
     fun selectTab(tabId: String) {
         val currentState = _uiState.value
         if (tabId == currentState.activeTabId || !currentState.tabs.containsKey(tabId)) return
+        val nextSplit = if (currentState.splitSecondaryTabId == tabId) {
+            currentState.activeTabId
+        } else {
+            currentState.splitSecondaryTabId
+        }
+        webViewPool.setSplitSecondaryTab(nextSplit)
         _uiState.update { state ->
-            state.copy(activeTabId = tabId)
+            state.copy(activeTabId = tabId, splitSecondaryTabId = nextSplit)
         }
         val activeTab = _uiState.value.activeTab
         updateActiveTopicSnapshot(
@@ -1455,6 +1470,159 @@ class BrowserViewModel(application: Application) :
         _snackbarEvents.tryEmit(
             if (language == AppLanguage.ARABIC) "تم تغيير لغة الواجهة إلى العربية" else "Interface language set to English"
         )
+    }
+
+    fun setDynamicColorEnabled(enabled: Boolean) {
+        if (enabled == _displaySettings.value.dynamicColorEnabled) return
+        displayPreferences.setDynamicColorEnabled(enabled)
+        _displaySettings.value = _displaySettings.value.copy(dynamicColorEnabled = enabled)
+    }
+
+    // ── Split-Screen Dual WebView ────────────────────────────────────────────
+
+    fun toggleSplitView() {
+        val state = _uiState.value
+        if (state.splitSecondaryTabId != null) {
+            webViewPool.setSplitSecondaryTab(null)
+            _uiState.update { it.copy(splitSecondaryTabId = null) }
+            _snackbarEvents.tryEmit("Exited split screen")
+            return
+        }
+        val secondTab = state.orderedTabs.firstOrNull { it.tabId != state.activeTabId }
+        if (secondTab == null) {
+            _snackbarEvents.tryEmit("Open a second tab first to use split screen.")
+            return
+        }
+        webViewPool.setSplitSecondaryTab(secondTab.tabId)
+        _uiState.update { it.copy(splitSecondaryTabId = secondTab.tabId) }
+        viewModelScope.launch {
+            ensureTabInitializedAsync(secondTab.tabId, protectedTabId = state.activeTabId)
+        }
+        _snackbarEvents.tryEmit("Split screen: ${state.activeTab.customLabel} + ${secondTab.customLabel}")
+    }
+
+    fun swapSplitViewPanes() {
+        val state = _uiState.value
+        val secondId = state.splitSecondaryTabId ?: return
+        if (secondId == state.activeTabId || !state.tabs.containsKey(secondId)) return
+        webViewPool.setSplitSecondaryTab(state.activeTabId)
+        _uiState.update {
+            it.copy(
+                activeTabId = secondId,
+                splitSecondaryTabId = state.activeTabId
+            )
+        }
+    }
+
+    // ── Pinned Conversation Bookmarks ────────────────────────────────────────
+
+    fun bookmarkActiveChat() {
+        val tab = _uiState.value.activeTab
+        val url = (webViewPool.getTabUrl(tab.tabId) ?: tab.currentUrl).trim()
+        if (url.isBlank() || url == "about:blank") {
+            _snackbarEvents.tryEmit("Load a conversation page before bookmarking.")
+            return
+        }
+        val entry = ConversationBookmark(
+            id = "bm_${System.currentTimeMillis()}",
+            providerId = tab.provider.id,
+            providerLabel = tab.customLabel.ifBlank { tab.provider.label },
+            title = tab.title.ifBlank { tab.customLabel },
+            url = url,
+            createdAtMs = System.currentTimeMillis()
+        )
+        _bookmarks.value = bookmarkStore.addOrUpdate(entry)
+        _snackbarEvents.tryEmit("Bookmarked: ${entry.title.take(40)}")
+    }
+
+    fun openBookmarksDialog() {
+        _uiState.update { it.copy(showBookmarksDialog = true) }
+    }
+
+    fun dismissBookmarksDialog() {
+        _uiState.update { it.copy(showBookmarksDialog = false) }
+    }
+
+    fun openBookmark(bookmark: ConversationBookmark) {
+        _uiState.update { it.copy(showBookmarksDialog = false) }
+        viewModelScope.launch {
+            val tabId = ensureTabForProvider(bookmark.providerId) ?: _uiState.value.activeTabId
+            selectTab(tabId)
+            ensureTabInitializedAsync(tabId)
+            webViewPool.loadUrl(tabId, bookmark.url)
+        }
+    }
+
+    fun deleteBookmark(id: String) {
+        _bookmarks.value = bookmarkStore.remove(id)
+    }
+
+    fun clearBookmarks() {
+        bookmarkStore.clear()
+        _bookmarks.value = emptyList()
+        _snackbarEvents.tryEmit("Cleared all bookmarks")
+    }
+
+    // ── Personas Picker & Prompt Pack Export ─────────────────────────────────
+
+    fun openPersonaPicker() {
+        _uiState.update { it.copy(showPersonaPickerDialog = true) }
+    }
+
+    fun dismissPersonaPicker() {
+        _uiState.update { it.copy(showPersonaPickerDialog = false) }
+    }
+
+    fun selectSystemPersona(personaId: String) {
+        personaStore.setSelectedId(personaId)
+        val resolved = SystemPersonas.resolve(personaId, personaStore.customInstruction())
+        _activePersona.value = resolved
+        _snackbarEvents.tryEmit(
+            if (resolved.instruction.isBlank()) "Persona cleared (Default)"
+            else "Persona: ${resolved.name}"
+        )
+    }
+
+    fun saveCustomPersonaInstruction(instruction: String) {
+        val clean = instruction.trim()
+        if (clean.isEmpty()) return
+        personaStore.setCustomInstruction(clean)
+        personaStore.setSelectedId(SystemPersonas.CUSTOM_ID)
+        _customPersonaInstruction.value = clean
+        _activePersona.value = SystemPersonas.resolve(SystemPersonas.CUSTOM_ID, clean)
+        _snackbarEvents.tryEmit("Custom persona activated")
+    }
+
+    fun sharePromptLibraryJson(jsonPack: String) {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val exported = withContext(Dispatchers.IO) {
+                transcriptExporter.exportBinaryDownload(
+                    fileName = "multiai_prompts_${transcriptExporter.buildTimestampString()}.json",
+                    mimeType = "application/json",
+                    bytes = jsonPack.toByteArray(Charsets.UTF_8),
+                    publishToDownloads = true,
+                    recordHistory = true
+                )
+            }
+            _snackbarEvents.tryEmit("Exported ${exported.fileName}")
+            val uri = runCatching {
+                FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", File(exported.internalFilePath))
+            }.getOrNull()
+            if (uri != null) {
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "application/json"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, exported.fileName)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                val chooser = Intent.createChooser(shareIntent, "Share Prompt Pack").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                runCatching { app.startActivity(chooser) }
+            }
+        }
     }
 
     fun trimBackgroundWebViews() {
@@ -4825,6 +4993,7 @@ class BrowserViewModel(application: Application) :
                         break
                     }
                     val before = pageTextLength(target.tabId)
+                    val targetStartedAt = System.currentTimeMillis()
                     var sendTimedOut = false
                     val sendOutcome = try {
                         withTimeoutOrNull(remainingForSend) {
@@ -4860,7 +5029,8 @@ class BrowserViewModel(application: Application) :
                                 tabId = target.tabId,
                                 sent = false,
                                 answer = "",
-                                reason = sendOutcome.reason
+                                reason = sendOutcome.reason,
+                                latencyMs = (System.currentTimeMillis() - targetStartedAt).coerceAtLeast(1L)
                             )
                         )
                         continue
@@ -4893,6 +5063,7 @@ class BrowserViewModel(application: Application) :
                             null
                         }
                     }
+                    val targetElapsed = (System.currentTimeMillis() - targetStartedAt).coerceAtLeast(1L)
                     if (verdict == null && System.currentTimeMillis() >= deadlineAtMs) readTimedOut = true
                     when {
                         readTimedOut -> {
@@ -4904,7 +5075,8 @@ class BrowserViewModel(application: Application) :
                                     answer = "",
                                     reason = "the broadcast stopped at its time limit while this provider was " +
                                         "still answering",
-                                    timedOut = true
+                                    timedOut = true,
+                                    latencyMs = targetElapsed
                                 )
                             )
                         }
@@ -4914,7 +5086,8 @@ class BrowserViewModel(application: Application) :
                                     tabId = target.tabId,
                                     sent = true,
                                     answer = verdict.text,
-                                    reason = ""
+                                    reason = "",
+                                    latencyMs = targetElapsed
                                 )
                             )
                         }
@@ -4925,7 +5098,8 @@ class BrowserViewModel(application: Application) :
                                     sent = true,
                                     answer = "",
                                     reason = verdict?.let { AnswerWait.sentence(it) }
-                                        ?: "the prompt was sent, and no answer was read back"
+                                        ?: "the prompt was sent, and no answer was read back",
+                                    latencyMs = targetElapsed
                                 )
                             )
                         }
@@ -4962,6 +5136,24 @@ class BrowserViewModel(application: Application) :
             )
         } finally {
             _uiState.update { it.copy(compressionStatusMessage = null) }
+        }
+    }
+
+    fun retrySilentBroadcastTargets(run: com.multiai.browser.data.export.BroadcastRun) {
+        val state = _uiState.value
+        if (state.isExtracting || state.isCompressing || state.isSecondOpinionSending) return
+        val silentTargets = run.answers
+            .filter { it.state != com.multiai.browser.data.export.BroadcastState.ANSWERED }
+            .map { it.target }
+            .filter { it.tabId in state.tabs }
+        if (silentTargets.isEmpty()) {
+            _snackbarEvents.tryEmit("No open failed tabs remain to retry.")
+            return
+        }
+        val sourceTabId = state.activeTabId
+        _uiState.update { it.copy(showBroadcastResultsDialog = false) }
+        activeOperationJob = viewModelScope.launch {
+            executeBroadcastQuestion(run.question, silentTargets, sourceTabId)
         }
     }
 
@@ -5494,6 +5686,16 @@ class BrowserViewModel(application: Application) :
         val clean = prompt.trim()
         if (clean.isEmpty()) return
         _uiState.update { it.copy(promptQueue = it.promptQueue + clean) }
+    }
+
+    fun movePromptInQueue(fromIndex: Int, toIndex: Int) {
+        _uiState.update { state ->
+            if (fromIndex !in state.promptQueue.indices || toIndex !in state.promptQueue.indices) return@update state
+            val mutable = state.promptQueue.toMutableList()
+            val item = mutable.removeAt(fromIndex)
+            mutable.add(toIndex, item)
+            state.copy(promptQueue = mutable)
+        }
     }
 
     fun removePromptFromQueue(index: Int) {

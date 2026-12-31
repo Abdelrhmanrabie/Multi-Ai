@@ -110,3 +110,45 @@ class PromptLibraryStore(context: Context) {
         const val KEY_PROMPTS = "prompts"
     }
 }
+
+/**
+ * Lossless JSON pack exporter & importer so users can share or back up custom prompt libraries cleanly.
+ */
+object PromptPackCodec {
+
+    fun exportPack(prompts: List<SavedPrompt>): String {
+        val root = JSONObject()
+        root.put("format", "multiai.promptpack.v1")
+        root.put("prompts", JSONArray(PromptLibraryCodec.encode(prompts)))
+        return root.toString(2)
+    }
+
+    fun importAndMerge(existing: List<SavedPrompt>, rawJson: String?): Pair<List<SavedPrompt>, Int> {
+        val trimmed = rawJson?.trim().orEmpty()
+        if (trimmed.isEmpty()) return existing to 0
+        val arrayPayload = runCatching {
+            if (trimmed.startsWith("{")) {
+                JSONObject(trimmed).optJSONArray("prompts")?.toString()
+            } else {
+                trimmed
+            }
+        }.getOrNull() ?: return existing to 0
+        val incoming = PromptLibraryCodec.decode(arrayPayload)
+        if (incoming.isEmpty()) return existing to 0
+        val existingIds = existing.map { it.id }.toMutableSet()
+        val existingBodies = existing.map { it.text.trim() }.toMutableSet()
+        val merged = existing.toMutableList()
+        var added = 0
+        incoming.forEach { item ->
+            val cleanBody = item.text.trim()
+            if (cleanBody !in existingBodies) {
+                val safeId = if (item.id in existingIds) "imp_${item.id}_${merged.size}" else item.id
+                existingIds.add(safeId)
+                existingBodies.add(cleanBody)
+                merged.add(item.copy(id = safeId))
+                added++
+            }
+        }
+        return merged to added
+    }
+}

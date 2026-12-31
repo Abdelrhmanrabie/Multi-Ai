@@ -17,6 +17,8 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -40,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.multiai.browser.data.settings.PromptPackCodec
 import com.multiai.browser.data.settings.PromptTemplates
 import com.multiai.browser.data.settings.SavedPrompt
 
@@ -55,12 +58,16 @@ fun PromptLibraryDialog(
     onInsert: (SavedPrompt) -> Unit,
     onSend: ((SavedPrompt) -> Unit)? = null,
     onSavePrompt: ((SavedPrompt) -> Unit)? = null,
-    onUpdatePrompts: ((List<SavedPrompt>) -> Unit)? = null
+    onUpdatePrompts: ((List<SavedPrompt>) -> Unit)? = null,
+    onExportJsonPack: ((String) -> Unit)? = null
 ) {
     var query by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("All") }
     var activeTemplate by remember { mutableStateOf<SavedPrompt?>(null) }
     var editingPrompt by remember { mutableStateOf<SavedPrompt?>(null) }
+    var showImportBox by remember { mutableStateOf(false) }
+    var importText by remember { mutableStateOf("") }
+    var importStatus by remember { mutableStateOf<String?>(null) }
     var editTitle by remember { mutableStateOf("") }
     var editCategory by remember { mutableStateOf(SavedPrompt.DEFAULT_CATEGORY) }
     var editBody by remember { mutableStateOf("") }
@@ -110,21 +117,41 @@ fun PromptLibraryDialog(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (activeTemplate == null && editingPrompt == null && onUpdatePrompts != null) {
-                    IconButton(
-                        onClick = {
-                            editingPrompt = SavedPrompt(
-                                id = "user_${System.currentTimeMillis()}",
-                                title = "",
-                                text = ""
-                            )
-                            editTitle = ""
-                            editCategory = if (selectedCategory == "All") SavedPrompt.DEFAULT_CATEGORY else selectedCategory
-                            editBody = ""
-                        },
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Icon(Icons.Rounded.Add, contentDescription = "New prompt")
+                if (activeTemplate == null && editingPrompt == null && !showImportBox && onUpdatePrompts != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (onExportJsonPack != null) {
+                            IconButton(
+                                onClick = { onExportJsonPack(PromptPackCodec.exportPack(savedPrompts)) },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(Icons.Rounded.FileUpload, contentDescription = "Export JSON pack", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                        IconButton(
+                            onClick = {
+                                importText = ""
+                                importStatus = null
+                                showImportBox = true
+                            },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(Icons.Rounded.FileDownload, contentDescription = "Import JSON pack", modifier = Modifier.size(18.dp))
+                        }
+                        IconButton(
+                            onClick = {
+                                editingPrompt = SavedPrompt(
+                                    id = "user_${System.currentTimeMillis()}",
+                                    title = "",
+                                    text = ""
+                                )
+                                editTitle = ""
+                                editCategory = if (selectedCategory == "All") SavedPrompt.DEFAULT_CATEGORY else selectedCategory
+                                editBody = ""
+                            },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = "New prompt")
+                        }
                     }
                 }
             }
@@ -132,7 +159,26 @@ fun PromptLibraryDialog(
         text = {
             val editing = editingPrompt
             val tpl = activeTemplate
-            if (editing != null) {
+            if (showImportBox && onUpdatePrompts != null) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Paste a Multi-AI prompt pack JSON array or export object to merge into your library.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = importText,
+                        onValueChange = { importText = it },
+                        label = { Text("Prompt JSON") },
+                        minLines = 4,
+                        maxLines = 8,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    importStatus?.let { msg ->
+                        Text(msg, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            } else if (editing != null) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = editTitle,
@@ -355,6 +401,18 @@ fun PromptLibraryDialog(
             val editing = editingPrompt
             val tpl = activeTemplate
             when {
+                showImportBox && onUpdatePrompts != null -> Button(
+                    enabled = importText.isNotBlank(),
+                    onClick = {
+                        val (merged, added) = PromptPackCodec.importAndMerge(savedPrompts, importText)
+                        if (added > 0) {
+                            onUpdatePrompts(merged)
+                            showImportBox = false
+                        } else {
+                            importStatus = "No new valid prompts found in JSON."
+                        }
+                    }
+                ) { Text("Import") }
                 editing != null && onUpdatePrompts != null -> Button(
                     enabled = editBody.isNotBlank(),
                     onClick = {
@@ -392,6 +450,7 @@ fun PromptLibraryDialog(
         },
         dismissButton = {
             when {
+                showImportBox -> TextButton(onClick = { showImportBox = false }) { Text("Cancel") }
                 editingPrompt != null -> TextButton(onClick = { editingPrompt = null }) { Text("Cancel") }
                 activeTemplate != null -> TextButton(onClick = { activeTemplate = null }) { Text("Back") }
             }

@@ -27,6 +27,7 @@ enum class ShellAction {
     HOME,
     DESKTOP_VIEW,
     KEEP_LIGHT,
+    SPLIT_VIEW,
     QUICK_SEND,
     SUMMARIZE,
     COPY_LAST_REPLY,
@@ -58,6 +59,8 @@ enum class ShellAction {
     ARENA_LEADERBOARD,
     CAPTURE_LOG,
     COOLDOWN,
+    BOOKMARK_CHAT,
+    BOOKMARKS,
     SAVED_BRIEFS,
     MEMORY,
     COPY_CHAT_URL,
@@ -193,6 +196,7 @@ object ShellOverflow {
         out += ShellMenuEntry(ShellAction.HOME, tr("Back to provider home", "رئيسية المزود"), ShellGroup.PAGE, "home")
         out += ShellMenuEntry(ShellAction.DESKTOP_VIEW, tr("Desktop site", "وضع سطح المكتب"), ShellGroup.PAGE, "desktop")
         out += ShellMenuEntry(ShellAction.KEEP_LIGHT, tr("Keep this site light", "إبقاء الموقع فاتحاً"), ShellGroup.PAGE, "light")
+        out += ShellMenuEntry(ShellAction.SPLIT_VIEW, tr("Split screen", "تقسيم الشاشة"), ShellGroup.PAGE, "split")
 
         // ── what this app is for ─────────────────────────────────────────────
         out += ShellMenuEntry(
@@ -353,6 +357,18 @@ object ShellOverflow {
         )
 
         // ── the library ──────────────────────────────────────────────────────
+        out += ShellMenuEntry(
+            ShellAction.BOOKMARK_CHAT,
+            tr("Bookmark current chat", "حفظ رابط المحادثة"),
+            ShellGroup.LIBRARY,
+            "bookmarkAdd"
+        )
+        out += ShellMenuEntry(
+            ShellAction.BOOKMARKS,
+            tr("Pinned chat links", "الروابط المحفوظة"),
+            ShellGroup.LIBRARY,
+            "bookmarks"
+        )
         out += ShellMenuEntry(
             ShellAction.EXPORT_HISTORY,
             "What has left this app?",

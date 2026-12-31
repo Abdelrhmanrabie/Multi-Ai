@@ -125,6 +125,7 @@ import com.multiai.browser.ui.components.ActiveServiceRow
 import com.multiai.browser.ui.components.ActiveServicesDialog
 import com.multiai.browser.ui.components.AiHubStyleAppBar
 import com.multiai.browser.ui.components.ArenaLeaderboardDialog
+import com.multiai.browser.ui.components.BookmarksDialog
 import com.multiai.browser.ui.components.BroadcastResultsDialog
 import com.multiai.browser.ui.components.CaptureLedgerDialog
 import com.multiai.browser.ui.components.DiagnosticRecordingBanner
@@ -132,6 +133,7 @@ import com.multiai.browser.ui.components.FindInPageBar
 import com.multiai.browser.ui.components.LiveOutlineDialog
 import com.multiai.browser.ui.components.MemoryDialog
 import com.multiai.browser.ui.components.PersistentWebViewHost
+import com.multiai.browser.ui.components.PersonaPickerDialog
 import com.multiai.browser.ui.components.PromptLibraryDialog
 import com.multiai.browser.ui.components.PromptQueueDialog
 import com.multiai.browser.ui.components.ProviderDrawerSheet
@@ -162,6 +164,8 @@ fun BrowserScreen(
     val arenaStandings by viewModel.arenaStandings.collectAsState()
     val arenaTotalVotes by viewModel.arenaTotalVotes.collectAsState()
     val activePersona by viewModel.activePersona.collectAsState()
+    val customPersonaInstruction by viewModel.customPersonaInstruction.collectAsState()
+    val bookmarks by viewModel.bookmarks.collectAsState()
     // r377: the sentence left on screen by the last save that lost pages, held in the view model so a rotation keeps it.
     val captureNotice by viewModel.captureNotice.collectAsState()
     // r274: the reading size and the keep-alive cap, for the settings rows.
@@ -394,6 +398,7 @@ fun BrowserScreen(
             ShellAction.HOME -> viewModel.resetActiveTabToProviderHome()
             ShellAction.DESKTOP_VIEW -> viewModel.toggleDesktopModeActiveTab()
             ShellAction.KEEP_LIGHT -> viewModel.toggleActiveSiteKeptLight()
+            ShellAction.SPLIT_VIEW -> viewModel.toggleSplitView()
             ShellAction.QUICK_SEND -> viewModel.toggleQuickSendBar()
             ShellAction.PROMPT_LIBRARY -> showPromptLibrary = true
             ShellAction.PROMPT_QUEUE -> viewModel.openPromptQueueDialog()
@@ -428,6 +433,8 @@ fun BrowserScreen(
                 }
             }
             ShellAction.SAVED_BRIEFS -> viewModel.openSavedBriefsArchive()
+            ShellAction.BOOKMARK_CHAT -> viewModel.bookmarkActiveChat()
+            ShellAction.BOOKMARKS -> viewModel.openBookmarksDialog()
             ShellAction.EXPORT_HISTORY -> viewModel.writeExportHistory()
             ShellAction.TRANSCRIPT_SEARCH -> showTranscriptSearch = true
             ShellAction.MEMORY -> showMemory = true
@@ -544,7 +551,30 @@ fun BrowserScreen(
                         viewModel.saveSavedPrompts(savedPrompts + prompt)
                     }
                 },
-                onUpdatePrompts = viewModel::saveSavedPrompts
+                onUpdatePrompts = viewModel::saveSavedPrompts,
+                onExportJsonPack = viewModel::sharePromptLibraryJson
+            )
+        }
+
+        if (uiState.showBookmarksDialog) {
+            BookmarksDialog(
+                bookmarks = bookmarks,
+                appLanguage = displaySettings.appLanguage,
+                onOpenBookmark = viewModel::openBookmark,
+                onDeleteBookmark = viewModel::deleteBookmark,
+                onClearAll = viewModel::clearBookmarks,
+                onDismiss = viewModel::dismissBookmarksDialog
+            )
+        }
+
+        if (uiState.showPersonaPickerDialog) {
+            PersonaPickerDialog(
+                activePersona = activePersona,
+                customInstructionInitial = customPersonaInstruction,
+                appLanguage = displaySettings.appLanguage,
+                onSelectBuiltin = viewModel::selectSystemPersona,
+                onSaveCustom = viewModel::saveCustomPersonaInstruction,
+                onDismiss = viewModel::dismissPersonaPicker
             )
         }
 
@@ -561,9 +591,12 @@ fun BrowserScreen(
             PromptQueueDialog(
                 activeTabLabel = activeTab.customLabel,
                 queuedPrompts = uiState.promptQueue,
+                savedPrompts = savedPrompts,
+                appLanguage = displaySettings.appLanguage,
                 isRunning = uiState.isPromptQueueRunning,
                 statusMessage = uiState.promptQueueStatus,
                 onAddPrompt = viewModel::addPromptToQueue,
+                onMoveItem = viewModel::movePromptInQueue,
                 onRemoveAt = viewModel::removePromptFromQueue,
                 onClear = viewModel::clearPromptQueue,
                 onStartQueue = viewModel::startPromptQueue,
@@ -595,11 +628,13 @@ fun BrowserScreen(
             uiState.latestBroadcastRun?.let { run ->
                 BroadcastResultsDialog(
                     run = run,
+                    appLanguage = displaySettings.appLanguage,
                     onCopy = { label, text ->
                         viewModel.copyTextToClipboard(label, text, "Copied answer from $label")
                     },
                     onExportHtml = viewModel::exportBroadcastRunAsHtml,
                     onExportJson = viewModel::exportBroadcastRunAsJson,
+                    onRetrySilent = viewModel::retrySilentBroadcastTargets,
                     onJumpToTab = viewModel::jumpToCompareTab,
                     onDismiss = viewModel::dismissBroadcastResultsDialog
                 )
@@ -691,6 +726,12 @@ fun BrowserScreen(
                     initializedTabIds = uiState.tabs
                         .filterValues { it.isInitialized }
                         .keys,
+                    splitSecondaryTabId = uiState.splitSecondaryTabId,
+                    splitSecondaryLabel = uiState.splitSecondaryTabId?.let { id ->
+                        uiState.tabs[id]?.customLabel
+                    }.orEmpty(),
+                    onSwapSplitPanes = viewModel::swapSplitViewPanes,
+                    onCloseSplitPane = viewModel::toggleSplitView,
                     connectionError = activeTab.connectionError,
                     onRetryConnection = viewModel::retryActiveTabConnection,
                     onResetHome = viewModel::resetActiveTabToProviderHome,
@@ -883,6 +924,7 @@ fun BrowserScreen(
                         openTabCount = orderedTabs.size,
                         targetOptions = targetOptions,
                         activePersona = activePersona,
+                        appLanguage = displaySettings.appLanguage,
                         isSending = uiState.isComparing || !uiState.compressionStatusMessage.isNullOrBlank(),
                         onPromptChange = viewModel::setQuickSendPrompt,
                         onSendActive = viewModel::sendQuickPromptToActiveTab,
@@ -890,6 +932,7 @@ fun BrowserScreen(
                         onSendBroadcastAll = viewModel::broadcastQuickPrompt,
                         onToggleTarget = viewModel::toggleQuickSendTarget,
                         onCyclePersona = viewModel::cycleSystemPersona,
+                        onOpenPersonaPicker = viewModel::openPersonaPicker,
                         onOpenTemplates = { showPromptLibrary = true },
                         onClose = viewModel::toggleQuickSendBar,
                         modifier = Modifier
@@ -927,6 +970,8 @@ fun BrowserScreen(
                     onClearKeptLightHosts = viewModel::clearKeptLightSites,
                     appLanguage = displaySettings.appLanguage,
                     onChangeAppLanguage = viewModel::setAppLanguage,
+                    dynamicColorEnabled = displaySettings.dynamicColorEnabled,
+                    onToggleDynamicColor = viewModel::setDynamicColorEnabled,
                     googleUaSpoofEnabled = uiState.googleUaSpoofEnabled,
                     onToggleGoogleUaSpoof = viewModel::setGoogleUaSpoofEnabled,
                     autoScrollCaptureEnabled = uiState.autoScrollCaptureEnabled,
@@ -1048,6 +1093,7 @@ fun BrowserScreen(
             savedPrompts = savedPrompts,
             compareHistory = compareHistory,
             activePersona = activePersona,
+            appLanguage = displaySettings.appLanguage,
             votedOutcome = uiState.compareVotedOutcome,
             prompt = uiState.comparePrompt,
             leftProviderId = uiState.compareLeftProviderId,
@@ -1061,6 +1107,7 @@ fun BrowserScreen(
             onToggleStartFresh = viewModel::setCompareStartFresh,
             onSwapSides = viewModel::swapCompareProviders,
             onCyclePersona = viewModel::cycleSystemPersona,
+            onOpenPersonaPicker = viewModel::openPersonaPicker,
             onCopyAnswer = { label, text ->
                 viewModel.copyTextToClipboard(label, text, "Copied answer from $label")
             },

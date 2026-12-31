@@ -64,12 +64,15 @@ import com.multiai.browser.data.compare.CompareSession
 import com.multiai.browser.data.compare.CompareSide
 import com.multiai.browser.data.compare.CompareSideStatus
 import com.multiai.browser.data.compare.SavedCompareRecord
+import com.multiai.browser.data.settings.AppLanguage
+import com.multiai.browser.data.settings.AppStrings
 import com.multiai.browser.data.settings.SavedPrompt
 import com.multiai.browser.data.settings.SystemPersona
 import com.multiai.browser.ui.components.MarkdownMessageView
 import com.multiai.browser.ui.components.MenuBottomInset
 import com.multiai.browser.ui.components.PromptLibraryDialog
 import com.multiai.browser.ui.components.TtsSpeakerState
+import com.multiai.browser.ui.components.VoiceInputButton
 import com.multiai.browser.ui.components.rememberTtsSpeaker
 
 /**
@@ -83,6 +86,7 @@ fun CompareDialog(
     savedPrompts: List<SavedPrompt> = emptyList(),
     compareHistory: List<SavedCompareRecord> = emptyList(),
     activePersona: SystemPersona? = null,
+    appLanguage: AppLanguage = AppLanguage.ENGLISH,
     votedOutcome: ArenaOutcome? = null,
     prompt: String,
     leftProviderId: String?,
@@ -96,6 +100,7 @@ fun CompareDialog(
     onToggleStartFresh: (Boolean) -> Unit = {},
     onSwapSides: () -> Unit = {},
     onCyclePersona: () -> Unit = {},
+    onOpenPersonaPicker: () -> Unit = {},
     onCopyAnswer: (label: String, text: String) -> Unit = { _, _ -> },
     onJumpToTab: (String) -> Unit = {},
     onAskJudge: (String) -> Unit = {},
@@ -200,13 +205,23 @@ fun CompareDialog(
                     onValueChange = onPromptChange,
                     label = { Text("Prompt") },
                     minLines = 3,
-                    trailingIcon = if (prompt.isNotEmpty() && !isComparing) {
-                        {
-                            IconButton(onClick = { onPromptChange("") }) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Clear prompt")
+                    trailingIcon = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            VoiceInputButton(
+                                language = appLanguage,
+                                enabled = !isComparing,
+                                onResult = { spoken ->
+                                    val next = if (prompt.isBlank()) spoken else "${prompt.trimEnd()} $spoken"
+                                    onPromptChange(next)
+                                }
+                            )
+                            if (prompt.isNotEmpty() && !isComparing) {
+                                IconButton(onClick = { onPromptChange("") }) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Clear prompt")
+                                }
                             }
                         }
-                    } else null,
+                    },
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -326,7 +341,7 @@ fun CompareDialog(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         AssistChip(
-                            onClick = onCyclePersona,
+                            onClick = onOpenPersonaPicker,
                             enabled = !isComparing,
                             leadingIcon = {
                                 Icon(
@@ -338,9 +353,9 @@ fun CompareDialog(
                             label = {
                                 Text(
                                     text = if (activePersona == null || activePersona.instruction.isBlank()) {
-                                        "Persona: Default"
+                                        AppStrings.tr(appLanguage, "Persona: Default", "الشخصية: افتراضي")
                                     } else {
-                                        "Persona: ${activePersona.name}"
+                                        "${AppStrings.tr(appLanguage, "Persona", "الشخصية")}: ${activePersona.name}"
                                     },
                                     maxLines = 1
                                 )

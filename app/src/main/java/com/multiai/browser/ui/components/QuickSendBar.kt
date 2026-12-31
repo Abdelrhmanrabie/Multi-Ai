@@ -30,6 +30,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.multiai.browser.data.settings.AppLanguage
+import com.multiai.browser.data.settings.AppStrings
 import com.multiai.browser.data.settings.SystemPersona
 
 data class QuickSendTargetOption(
@@ -50,6 +52,7 @@ fun QuickSendBar(
     openTabCount: Int,
     targetOptions: List<QuickSendTargetOption> = emptyList(),
     activePersona: SystemPersona? = null,
+    appLanguage: AppLanguage = AppLanguage.ENGLISH,
     isSending: Boolean,
     onPromptChange: (String) -> Unit,
     onSendActive: () -> Unit,
@@ -57,6 +60,7 @@ fun QuickSendBar(
     onSendBroadcastAll: () -> Unit,
     onToggleTarget: (String) -> Unit = {},
     onCyclePersona: () -> Unit = {},
+    onOpenPersonaPicker: () -> Unit = {},
     onOpenTemplates: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
@@ -121,9 +125,25 @@ fun QuickSendBar(
                 OutlinedTextField(
                     value = prompt,
                     onValueChange = onPromptChange,
-                    placeholder = { Text("Quick prompt to $activeLabel or selected…") },
+                    placeholder = {
+                        Text(
+                            AppStrings.tr(
+                                appLanguage,
+                                "Quick prompt to $activeLabel or selected…",
+                                "أرسل أمراً سريعاً إلى $activeLabel أو التابات المحددة…"
+                            )
+                        )
+                    },
                     maxLines = 3,
                     modifier = Modifier.weight(1f)
+                )
+                VoiceInputButton(
+                    language = appLanguage,
+                    enabled = !isSending,
+                    onResult = { spoken ->
+                        val next = if (prompt.isBlank()) spoken else "${prompt.trimEnd()} $spoken"
+                        onPromptChange(next)
+                    }
                 )
                 FilledTonalIconButton(
                     onClick = onSendActive,
@@ -153,7 +173,7 @@ fun QuickSendBar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 AssistChip(
-                    onClick = onCyclePersona,
+                    onClick = onOpenPersonaPicker,
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Rounded.Psychology,
@@ -164,9 +184,9 @@ fun QuickSendBar(
                     label = {
                         Text(
                             text = if (activePersona == null || activePersona.instruction.isBlank()) {
-                                "Persona: Default"
+                                AppStrings.tr(appLanguage, "Persona: Default", "الشخصية: افتراضي")
                             } else {
-                                "Persona: ${activePersona.name}"
+                                "${AppStrings.tr(appLanguage, "Persona", "الشخصية")}: ${activePersona.name}"
                             },
                             maxLines = 1
                         )
@@ -182,7 +202,7 @@ fun QuickSendBar(
                             modifier = Modifier.size(16.dp)
                         )
                     },
-                    label = { Text("Compare 2") }
+                    label = { Text(AppStrings.tr(appLanguage, "Compare 2", "قارن نموذجين")) }
                 )
                 AssistChip(
                     onClick = onSendBroadcastAll,
@@ -194,7 +214,7 @@ fun QuickSendBar(
                             modifier = Modifier.size(16.dp)
                         )
                     },
-                    label = { Text("Ask selected ($selectedCount)") }
+                    label = { Text(AppStrings.tr(appLanguage, "Ask selected ($selectedCount)", "اسأل المحدد ($selectedCount)")) }
                 )
             }
         }

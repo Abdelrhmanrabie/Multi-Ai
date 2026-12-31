@@ -155,7 +155,10 @@ class MainActivity : ComponentActivity() {
                 applyNightMode(uiState.darkModeForWebsites)
             }
             CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
-                MultiAiBrowserTheme(darkTheme = uiState.darkModeForWebsites) {
+                MultiAiBrowserTheme(
+                    darkTheme = uiState.darkModeForWebsites,
+                    dynamicColor = displaySettings.dynamicColorEnabled
+                ) {
                     BrowserScreen(viewModel = browserViewModel)
                 }
             }

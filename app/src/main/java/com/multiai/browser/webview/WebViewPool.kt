@@ -245,6 +245,21 @@ class WebViewPool(
     }
 
     private val summarizingTabIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    @Volatile
+    private var splitSecondaryTabId: String? = null
+
+    fun setSplitSecondaryTab(tabId: String?) {
+        splitSecondaryTabId = tabId?.takeIf { it.isNotBlank() }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            (activeSlotId ?: lruOrder.lastOrNull())?.let { syncTabVisibilityAndLifecycle(it) }
+        }
+    }
+
+    private fun protectedBusyAndSplitIds(): Set<String> {
+        val snap = summarizingTabIds.toMutableSet()
+        splitSecondaryTabId?.let { snap.add(it) }
+        return snap
+    }
 
     /**
      * Set by the ViewModel when a compression starts and cleared when it ends. The pool keeps its
@@ -357,7 +372,7 @@ class WebViewPool(
      * Flushes cookies when switching away from a tab to prevent mid-session cookie loss.
      */
     fun syncTabVisibilityAndLifecycle(activeTabId: String) {
-        val busySnapshot = summarizingTabIds.toSet()
+        val busySnapshot = protectedBusyAndSplitIds()
         instances.forEach { (tabId, webView) ->
             if (shouldKeepWebViewActive(tabId, activeTabId, busySnapshot)) {
                 val wasPaused = pausedTabIds.remove(tabId)
@@ -404,7 +419,7 @@ class WebViewPool(
         val victims = selectLowMemoryEvictionVictims(
             lruOrder,
             activeSlotId,
-            summarizingTabIds.toSet()
+            protectedBusyAndSplitIds()
         )
         victims.forEach { victimId ->
             val victimView = instances.remove(victimId)
@@ -441,9 +456,10 @@ class WebViewPool(
 
     private fun trimPoolToLimit() {
         val cap = maxActiveWebViews.coerceAtLeast(1)
+        val keepIds = protectedBusyAndSplitIds()
         while (instances.size > cap) {
             val victimId = lruOrder.firstOrNull { id ->
-                id != activeSlotId && id !in summarizingTabIds
+                id != activeSlotId && id !in keepIds
             } ?: break
             val victimView = instances.remove(victimId)
             lruOrder.remove(victimId)
@@ -467,9 +483,10 @@ class WebViewPool(
 
     private fun evictOldestIfNeeded(incomingTabId: String, protectedTabId: String?) {
         val cap = maxActiveWebViews.coerceAtLeast(1)
+        val keepIds = protectedBusyAndSplitIds()
         while (instances.size >= cap) {
             val victimId = lruOrder.firstOrNull { id ->
-                id != incomingTabId && id != protectedTabId && id !in summarizingTabIds
+                id != incomingTabId && id != protectedTabId && id !in keepIds
             } ?: break
 
             val victimView = instances.remove(victimId)

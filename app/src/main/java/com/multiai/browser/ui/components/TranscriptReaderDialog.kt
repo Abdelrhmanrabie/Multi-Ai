@@ -19,6 +19,7 @@ import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -34,6 +35,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -57,6 +59,9 @@ private data class ReaderTurn(
  * In-app reader for any saved Markdown transcript, with clickable outline jump pills (Ophel-style),
  * per-turn copy, and TTS read-aloud.
  */
+private enum class ReaderTurnFilter { ALL, QUESTIONS, CODE }
+private enum class ReaderPaperStyle { DEFAULT, SEPIA, HIGH_CONTRAST }
+
 @Composable
 fun TranscriptReaderDialog(
     transcript: ChatTranscriptEntity,
@@ -66,6 +71,9 @@ fun TranscriptReaderDialog(
     onDismiss: () -> Unit
 ) {
     var turns by remember(transcript.id) { mutableStateOf<List<ReaderTurn>?>(null) }
+    var textScale by remember { mutableStateOf(1f) }
+    var filter by remember { mutableStateOf(ReaderTurnFilter.ALL) }
+    var paperStyle by remember { mutableStateOf(ReaderPaperStyle.DEFAULT) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val tts = rememberTtsSpeaker()
@@ -152,8 +160,15 @@ fun TranscriptReaderDialog(
                     style = MaterialTheme.typography.bodySmall
                 )
             } else {
-                val userOutline = remember(loaded) {
-                    loaded.mapIndexedNotNull { index, turn ->
+                val visibleTurns = remember(loaded, filter) {
+                    when (filter) {
+                        ReaderTurnFilter.ALL -> loaded
+                        ReaderTurnFilter.QUESTIONS -> loaded.filter { it.role.equals("user", ignoreCase = true) }
+                        ReaderTurnFilter.CODE -> loaded.filter { it.hasCode }
+                    }
+                }
+                val userOutline = remember(visibleTurns) {
+                    visibleTurns.mapIndexedNotNull { index, turn ->
                         if (turn.role.equals("user", ignoreCase = true)) index to turn else null
                     }
                 }
@@ -163,6 +178,55 @@ fun TranscriptReaderDialog(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        AssistChip(
+                            onClick = { textScale = (textScale - 0.1f).coerceAtLeast(0.85f) },
+                            label = { Text("A-") }
+                        )
+                        AssistChip(
+                            onClick = { textScale = (textScale + 0.1f).coerceAtMost(1.45f) },
+                            label = { Text("A+") }
+                        )
+                        AssistChip(
+                            onClick = {
+                                paperStyle = when (paperStyle) {
+                                    ReaderPaperStyle.DEFAULT -> ReaderPaperStyle.SEPIA
+                                    ReaderPaperStyle.SEPIA -> ReaderPaperStyle.HIGH_CONTRAST
+                                    ReaderPaperStyle.HIGH_CONTRAST -> ReaderPaperStyle.DEFAULT
+                                }
+                            },
+                            label = {
+                                Text(
+                                    when (paperStyle) {
+                                        ReaderPaperStyle.DEFAULT -> "Theme: Auto"
+                                        ReaderPaperStyle.SEPIA -> "Theme: Sepia"
+                                        ReaderPaperStyle.HIGH_CONTRAST -> "Theme: High"
+                                    }
+                                )
+                            }
+                        )
+                        FilterChip(
+                            selected = filter == ReaderTurnFilter.ALL,
+                            onClick = { filter = ReaderTurnFilter.ALL },
+                            label = { Text("All") }
+                        )
+                        FilterChip(
+                            selected = filter == ReaderTurnFilter.QUESTIONS,
+                            onClick = { filter = ReaderTurnFilter.QUESTIONS },
+                            label = { Text("Q") }
+                        )
+                        FilterChip(
+                            selected = filter == ReaderTurnFilter.CODE,
+                            onClick = { filter = ReaderTurnFilter.CODE },
+                            label = { Text("Code") }
+                        )
+                    }
                     if (userOutline.isNotEmpty()) {
                         Row(
                             modifier = Modifier
@@ -183,21 +247,26 @@ fun TranscriptReaderDialog(
                         state = listState,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 390.dp),
+                            .heightIn(max = 370.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        itemsIndexed(loaded, key = { idx, t -> "${t.heading}_$idx" }) { idx, turn ->
+                        itemsIndexed(visibleTurns, key = { idx, t -> "${t.heading}_$idx" }) { idx, turn ->
                             val isUser = turn.role.equals("user", ignoreCase = true)
                             val speakId = "reader_${transcript.id}_$idx"
                             val isSpeaking = tts.activeId == speakId
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                tonalElevation = if (isUser) 1.dp else 3.dp,
-                                color = if (isUser) {
+                            val cardColor = when (paperStyle) {
+                                ReaderPaperStyle.SEPIA -> if (isUser) Color(0xFFEBDDC6) else Color(0xFFF6EFE0)
+                                ReaderPaperStyle.HIGH_CONTRAST -> MaterialTheme.colorScheme.surfaceContainerHighest
+                                ReaderPaperStyle.DEFAULT -> if (isUser) {
                                     MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
                                 } else {
                                     MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
-                                },
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                tonalElevation = if (isUser) 1.dp else 3.dp,
+                                color = cardColor,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
@@ -242,6 +311,7 @@ fun TranscriptReaderDialog(
                                     }
                                     MarkdownMessageView(
                                         text = turn.body,
+                                        textScale = textScale,
                                         onCopyCode = { lang, code ->
                                             onCopyText("${turn.heading} ($lang)", code)
                                         }

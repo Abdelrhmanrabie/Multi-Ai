@@ -120,6 +120,8 @@ fun SettingsScreen(
     appLanguage: com.multiai.browser.data.settings.AppLanguage =
         com.multiai.browser.data.settings.AppLanguage.ENGLISH,
     onChangeAppLanguage: (com.multiai.browser.data.settings.AppLanguage) -> Unit = {},
+    dynamicColorEnabled: Boolean = true,
+    onToggleDynamicColor: (Boolean) -> Unit = {},
     googleUaSpoofEnabled: Boolean = true,
     onToggleGoogleUaSpoof: (Boolean) -> Unit = {},
     autoScrollCaptureEnabled: Boolean = true,
@@ -1577,6 +1579,40 @@ fun SettingsScreen(
                         onChangeAppLanguage(com.multiai.browser.data.settings.AppLanguage.values()[index])
                     }
                 )
+            }
+
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                tonalElevation = 2.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "Dynamic Colors (Material You)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Adapt app accent palette from your Android wallpaper on Android 12+.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = dynamicColorEnabled,
+                        onCheckedChange = onToggleDynamicColor
+                    )
+                }
             }
 
             SettingsCard {

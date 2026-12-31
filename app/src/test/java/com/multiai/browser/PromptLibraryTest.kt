@@ -2,6 +2,7 @@ package com.multiai.browser
 
 import com.multiai.browser.data.settings.PromptInsertion
 import com.multiai.browser.data.settings.PromptLibraryCodec
+import com.multiai.browser.data.settings.PromptPackCodec
 import com.multiai.browser.data.settings.SavedPrompt
 import com.multiai.browser.scraper.HandoffInjector
 import com.multiai.browser.scraper.ScraperProfile
@@ -109,6 +110,24 @@ class PromptLibraryTest {
         assertEquals(prompts, decoded)
         assertEquals("Coding", decoded[0].category)
         assertTrue(decoded[0].pinned)
+    }
+
+    @Test
+    fun promptPackExportAndMergeDeduplicatesExistingPrompts() {
+        val existing = listOf(
+            SavedPrompt("p1", "Summary", "Summarize cleanly.", category = "Writing")
+        )
+        val pack = PromptPackCodec.exportPack(
+            listOf(
+                SavedPrompt("p_dup", "Summary Copy", "Summarize cleanly."),
+                SavedPrompt("p2", "SQL Tuning", "Optimize {{query}}", category = "Coding", pinned = true)
+            )
+        )
+        val (merged, added) = PromptPackCodec.importAndMerge(existing, pack)
+        assertEquals(1, added)
+        assertEquals(2, merged.size)
+        assertEquals("SQL Tuning", merged[1].title)
+        assertTrue(merged[1].pinned)
     }
 
     @Test

@@ -27,28 +27,36 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.multiai.browser.data.compare.CompareMetrics
 import com.multiai.browser.data.export.BroadcastRun
 import com.multiai.browser.data.export.BroadcastState
+import com.multiai.browser.data.settings.AppLanguage
+import com.multiai.browser.data.settings.AppStrings
 
 /**
- * Displays all answers collected by [BroadcastRun] right inside the app, with Copy, TTS, and Open Tab actions.
+ * Displays all answers collected by [BroadcastRun] right inside the app, with latency, fastest winner,
+ * word metrics, Copy/TTS, Retry silent tabs, and HTML/JSON export.
  */
 @Composable
 fun BroadcastResultsDialog(
     run: BroadcastRun,
+    appLanguage: AppLanguage = AppLanguage.ENGLISH,
     onCopy: (label: String, text: String) -> Unit,
     onExportHtml: (BroadcastRun) -> Unit = {},
     onExportJson: (BroadcastRun) -> Unit = {},
+    onRetrySilent: (BroadcastRun) -> Unit = {},
     onJumpToTab: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val tts = rememberTtsSpeaker()
+    val fastestId = run.fastestAnsweredTabId()
+    val hasSilent = run.silentCount > 0
     AlertDialog(
         onDismissRequest = {
             tts.stop()
             onDismiss()
         },
-        title = { Text("Broadcast results") },
+        title = { Text(AppStrings.tr(appLanguage, "Broadcast results", "نتائج البث المتعدد")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
@@ -86,12 +94,25 @@ fun BroadcastResultsDialog(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Text(
-                                        text = item.target.providerLabel,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Medium,
-                                        modifier = Modifier.weight(1f)
-                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        val isFastest = item.target.tabId == fastestId
+                                        Text(
+                                            text = item.target.providerLabel + if (isFastest) " · Fastest" else "",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                        if (isAnswered) {
+                                            val stats = CompareMetrics.statsFor(item.answer)
+                                            val latStr = if (item.latencyMs > 0L) {
+                                                String.format(java.util.Locale.US, "%.1fs · ", item.latencyMs / 1000.0)
+                                            } else ""
+                                            Text(
+                                                text = "$latStr${stats.words}w · ${stats.codeBlocks} code",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
                                     Row {
                                         if (isAnswered) {
                                             IconButton(
@@ -152,8 +173,13 @@ fun BroadcastResultsDialog(
         },
         dismissButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (hasSilent) {
+                    TextButton(onClick = { onRetrySilent(run) }) {
+                        Text(AppStrings.tr(appLanguage, "Retry failed", "إعادة الفاشلة"))
+                    }
+                }
                 TextButton(onClick = { onCopy("Broadcast", run.markdown()) }) {
-                    Text("Copy all")
+                    Text(AppStrings.tr(appLanguage, "Copy all", "نسخ الكل"))
                 }
                 TextButton(onClick = { onExportHtml(run) }) { Text("HTML") }
                 TextButton(onClick = { onExportJson(run) }) { Text("JSON") }

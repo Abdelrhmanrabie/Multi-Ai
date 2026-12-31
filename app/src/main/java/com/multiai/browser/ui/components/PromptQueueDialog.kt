@@ -1,5 +1,6 @@
 package com.multiai.browser.ui.components
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,11 +10,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -32,18 +37,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.multiai.browser.data.settings.AppLanguage
+import com.multiai.browser.data.settings.AppStrings
+import com.multiai.browser.data.settings.SavedPrompt
 
 /**
- * Ophel-style sequential prompt queue: add multiple prompts and run them one after
- * another on the active tab, waiting for each reply before advancing.
+ * Ophel-style sequential prompt queue: add multiple prompts, reorder steps, or insert from saved templates,
+ * and run them one after another on the active tab, waiting for each reply before advancing.
  */
 @Composable
 fun PromptQueueDialog(
     activeTabLabel: String,
     queuedPrompts: List<String>,
+    savedPrompts: List<SavedPrompt> = emptyList(),
+    appLanguage: AppLanguage = AppLanguage.ENGLISH,
     isRunning: Boolean,
     statusMessage: String?,
     onAddPrompt: (String) -> Unit,
+    onMoveItem: (Int, Int) -> Unit = { _, _ -> },
     onRemoveAt: (Int) -> Unit,
     onClear: () -> Unit,
     onStartQueue: () -> Unit,
@@ -54,14 +65,37 @@ fun PromptQueueDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Prompt queue · $activeTabLabel") },
+        title = {
+            Text(
+                AppStrings.tr(appLanguage, "Prompt queue", "طابور الأوامر") + " · $activeTabLabel"
+            )
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Prompts run in order on the active tab; each waits for the previous reply to finish.",
+                    text = AppStrings.tr(
+                        appLanguage,
+                        "Prompts run in order on the active tab; each waits for the previous reply to finish.",
+                        "تُرسل الأوامر بالترتيب في التاب النشط؛ ينتظر كل أمر انتهاء الرد السابق."
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (!isRunning && savedPrompts.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        savedPrompts.take(8).forEach { saved ->
+                            AssistChip(
+                                onClick = { onAddPrompt(saved.text) },
+                                label = { Text("+ ${saved.title.ifBlank { "Saved" }}", maxLines = 1) }
+                            )
+                        }
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -133,15 +167,41 @@ fun PromptQueueDialog(
                                         modifier = Modifier.weight(1f)
                                     )
                                     if (!isRunning) {
-                                        IconButton(
-                                            onClick = { onRemoveAt(index) },
-                                            modifier = Modifier.size(28.dp)
-                                        ) {
-                                            Icon(
-                                                Icons.Rounded.Close,
-                                                contentDescription = "Remove",
-                                                modifier = Modifier.size(16.dp)
-                                            )
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            if (index > 0) {
+                                                IconButton(
+                                                    onClick = { onMoveItem(index, index - 1) },
+                                                    modifier = Modifier.size(26.dp)
+                                                ) {
+                                                    Icon(
+                                                        Icons.Rounded.ArrowUpward,
+                                                        contentDescription = "Move up",
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                }
+                                            }
+                                            if (index < queuedPrompts.lastIndex) {
+                                                IconButton(
+                                                    onClick = { onMoveItem(index, index + 1) },
+                                                    modifier = Modifier.size(26.dp)
+                                                ) {
+                                                    Icon(
+                                                        Icons.Rounded.ArrowDownward,
+                                                        contentDescription = "Move down",
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                }
+                                            }
+                                            IconButton(
+                                                onClick = { onRemoveAt(index) },
+                                                modifier = Modifier.size(26.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.Close,
+                                                    contentDescription = "Remove",
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }

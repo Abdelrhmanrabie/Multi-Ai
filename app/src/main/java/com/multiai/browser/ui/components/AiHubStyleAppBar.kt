@@ -18,6 +18,8 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -49,6 +51,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SmartToy
+import androidx.compose.material.icons.rounded.Splitscreen
 import androidx.compose.material.icons.rounded.Summarize
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Badge
@@ -227,6 +230,7 @@ internal fun shellIcon(entry: ShellMenuEntry): ImageVector = when (entry.action)
     ShellAction.HOME -> Icons.Rounded.Home
     ShellAction.DESKTOP_VIEW -> Icons.Rounded.DesktopWindows
     ShellAction.KEEP_LIGHT -> Icons.Rounded.LightMode
+    ShellAction.SPLIT_VIEW -> Icons.Rounded.Splitscreen
     ShellAction.QUICK_SEND -> Icons.AutoMirrored.Rounded.Send
     ShellAction.PROMPT_LIBRARY -> Icons.Rounded.AutoAwesome
     ShellAction.PROMPT_QUEUE -> Icons.Rounded.PlaylistPlay
@@ -252,6 +256,8 @@ internal fun shellIcon(entry: ShellMenuEntry): ImageVector = when (entry.action)
     ShellAction.ARENA_LEADERBOARD -> Icons.Rounded.EmojiEvents
     ShellAction.CAPTURE_LOG -> Icons.Rounded.ListAlt
     ShellAction.COOLDOWN -> Icons.Rounded.Schedule
+    ShellAction.BOOKMARK_CHAT -> Icons.Rounded.BookmarkAdd
+    ShellAction.BOOKMARKS -> Icons.Rounded.Bookmarks
     ShellAction.SAVED_BRIEFS -> Icons.Rounded.History
     ShellAction.EXPORT_HISTORY -> Icons.Rounded.History
     ShellAction.TRANSCRIPT_SEARCH -> Icons.Rounded.Search

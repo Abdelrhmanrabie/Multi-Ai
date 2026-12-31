@@ -3,9 +3,12 @@ package com.multiai.browser.ui.components
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,11 +16,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -43,32 +50,75 @@ fun PersistentWebViewHost(
     webViewPool: WebViewPool,
     activeTabId: String,
     initializedTabIds: Set<String>,
+    splitSecondaryTabId: String? = null,
+    splitSecondaryLabel: String = "",
+    onSwapSplitPanes: () -> Unit = {},
+    onCloseSplitPane: () -> Unit = {},
     busySummarizingTabIds: Set<String> = emptySet(),
     connectionError: WebViewErrorState? = null,
     onRetryConnection: () -> Unit = {},
     onResetHome: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    Box(modifier = modifier) {
+    val isSplitActive = splitSecondaryTabId != null &&
+        splitSecondaryTabId != activeTabId &&
+        initializedTabIds.contains(splitSecondaryTabId)
+
+    BoxWithConstraints(modifier = modifier) {
+        val horizontalSplit = maxWidth >= 600.dp
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { context ->
-                FrameLayout(context).apply {
+                val primaryPane = FrameLayout(context).apply {
+                    id = View.generateViewId()
+                }
+                val secondaryPane = FrameLayout(context).apply {
+                    id = View.generateViewId()
+                    visibility = View.GONE
+                }
+                LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
                     layoutParams = ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
                     )
+                    addView(primaryPane, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+                    addView(secondaryPane, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
                 }
             },
-            update = { container ->
+            update = { rootLayout ->
+                val primaryPane = rootLayout.getChildAt(0) as FrameLayout
+                val secondaryPane = rootLayout.getChildAt(1) as FrameLayout
+                val desiredOrientation = if (isSplitActive && horizontalSplit) {
+                    LinearLayout.HORIZONTAL
+                } else {
+                    LinearLayout.VERTICAL
+                }
+                if (rootLayout.orientation != desiredOrientation) {
+                    rootLayout.orientation = desiredOrientation
+                }
+                primaryPane.layoutParams = if (desiredOrientation == LinearLayout.HORIZONTAL) {
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+                } else {
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+                }
+                secondaryPane.layoutParams = if (desiredOrientation == LinearLayout.HORIZONTAL) {
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+                } else {
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+                }
+                secondaryPane.visibility = if (isSplitActive) View.VISIBLE else View.GONE
+
                 val allInitialized = webViewPool.getAllInitialized()
                     .filterNot { (tabId, _) -> webViewPool.isTabDestroyed(tabId) }
                 val activeViewSet = allInitialized.mapTo(mutableSetOf()) { it.second }
 
-                for (idx in container.childCount - 1 downTo 0) {
-                    val child = container.getChildAt(idx)
-                    if (!activeViewSet.contains(child)) {
-                        container.removeViewAt(idx)
+                for (pane in listOf(primaryPane, secondaryPane)) {
+                    for (idx in pane.childCount - 1 downTo 0) {
+                        val child = pane.getChildAt(idx)
+                        if (!activeViewSet.contains(child)) {
+                            pane.removeViewAt(idx)
+                        }
                     }
                 }
 
@@ -77,9 +127,11 @@ fun PersistentWebViewHost(
                 var activeForegroundView: android.webkit.WebView? = null
                 var activeVisibilityChanged = false
                 allInitialized.forEach { (tabId, webView) ->
-                    if (webView.parent !== container) {
+                    val isSecondarySplit = isSplitActive && tabId == splitSecondaryTabId
+                    val targetPane = if (isSecondarySplit) secondaryPane else primaryPane
+                    if (webView.parent !== targetPane) {
                         (webView.parent as? ViewGroup)?.removeView(webView)
-                        container.addView(
+                        targetPane.addView(
                             webView,
                             FrameLayout.LayoutParams(
                                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -91,10 +143,10 @@ fun PersistentWebViewHost(
                     val isActive = tabId == activeTabId && initializedTabIds.contains(tabId)
                     val isBusySummarizing = busySummarizingTabIds.contains(tabId) ||
                         webViewPool.isTabBusySummarizing(tabId)
-                    val shouldStayVisible = isActive || isBusySummarizing
-                    val canAcceptFocus = isActive && connectionError == null
+                    val shouldStayVisible = isActive || isSecondarySplit || isBusySummarizing
+                    val canAcceptFocus = (isActive || isSecondarySplit) && connectionError == null
                     val desiredVisibility = if (shouldStayVisible) View.VISIBLE else View.GONE
-                    val desiredAlpha = if (!isActive && isBusySummarizing) 0.01f else 1f
+                    val desiredAlpha = if (!isActive && !isSecondarySplit && isBusySummarizing) 0.01f else 1f
                     val visibilityChanged = webView.visibility != desiredVisibility
                     if (visibilityChanged) {
                         webView.visibility = desiredVisibility
@@ -113,17 +165,57 @@ fun PersistentWebViewHost(
                 }
 
                 activeForegroundView?.let { fg ->
-                    if (container.childCount > 0 &&
-                        (activeVisibilityChanged || container.getChildAt(container.childCount - 1) !== fg)
+                    if (primaryPane.childCount > 0 &&
+                        (activeVisibilityChanged || primaryPane.getChildAt(primaryPane.childCount - 1) !== fg)
                     ) {
                         fg.bringToFront()
                     }
                 }
             },
-            onRelease = { container ->
-                container.removeAllViews()
+            onRelease = { rootLayout ->
+                (rootLayout.getChildAt(0) as? FrameLayout)?.removeAllViews()
+                (rootLayout.getChildAt(1) as? FrameLayout)?.removeAllViews()
             }
         )
+
+        if (isSplitActive) {
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(6.dp),
+                shape = RoundedCornerShape(999.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.92f),
+                tonalElevation = 4.dp,
+                shadowElevation = 3.dp
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = splitSecondaryLabel.ifBlank { "Split" },
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    IconButton(onClick = onSwapSplitPanes, modifier = Modifier.size(26.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.SwapHoriz,
+                            contentDescription = "Swap panes",
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    IconButton(onClick = onCloseSplitPane, modifier = Modifier.size(26.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close split",
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
 
         if (connectionError != null) {
             Surface(
