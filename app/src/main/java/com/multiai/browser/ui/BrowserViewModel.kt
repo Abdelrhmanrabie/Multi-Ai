@@ -5429,7 +5429,7 @@ class BrowserViewModel(application: Application) :
     fun jumpToLiveOutlineItem(index: Int) {
         val tabId = _uiState.value.activeTabId
         _uiState.update { it.copy(showLiveOutlineDialog = false) }
-        webViewPool.evaluateJavascript(tabId, LivePageOutline.jumpScript(index))
+        webViewPool.evaluateJavascript(tabId, LivePageOutline.jumpScript(index)) {}
     }
 
     /**
