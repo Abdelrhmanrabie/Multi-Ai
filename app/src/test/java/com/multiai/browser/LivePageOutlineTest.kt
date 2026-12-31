@@ -23,11 +23,14 @@ class LivePageOutlineTest {
     @Test
     fun extractAndJumpScriptsIncludeExpectedTargets() {
         val profile = ScraperProfile(
-            id = "test",
+            providerId = "test",
+            displayName = "Test",
             hostPatterns = listOf("example.com"),
+            messageTurnSelector = ".turn",
             userMessageSelector = ".user-msg",
             assistantMessageSelector = ".assistant-msg",
-            messageTurnSelector = ".turn"
+            codeBlockSelector = "pre code",
+            stripSelectors = emptyList()
         )
         val extract = LivePageOutline.extractScript(profile)
         assertTrue(extract.contains("\".user-msg\""))
