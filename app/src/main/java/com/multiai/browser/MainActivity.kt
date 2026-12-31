@@ -16,9 +16,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import com.multiai.browser.data.settings.AppLanguage
 import com.multiai.browser.notify.ReplyNotifier
 import com.multiai.browser.ui.BrowserScreen
 import com.multiai.browser.ui.BrowserViewModel
@@ -137,13 +141,23 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        handleNotificationIntent(intent)
+
         setContent {
             val uiState by browserViewModel.uiState.collectAsState()
+            val displaySettings by browserViewModel.displaySettings.collectAsState()
+            val layoutDirection = if (displaySettings.appLanguage == AppLanguage.ARABIC) {
+                LayoutDirection.Rtl
+            } else {
+                LayoutDirection.Ltr
+            }
             LaunchedEffect(uiState.darkModeForWebsites) {
                 applyNightMode(uiState.darkModeForWebsites)
             }
-            MultiAiBrowserTheme(darkTheme = uiState.darkModeForWebsites) {
-                BrowserScreen(viewModel = browserViewModel)
+            CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
+                MultiAiBrowserTheme(darkTheme = uiState.darkModeForWebsites) {
+                    BrowserScreen(viewModel = browserViewModel)
+                }
             }
         }
     }
@@ -233,10 +247,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        browserViewModel.setAppInForeground(true)
         browserViewModel.webViewPool.onHostResume()
     }
 
     override fun onPause() {
+        browserViewModel.setAppInForeground(false)
         browserViewModel.webViewPool.onHostPause()
         super.onPause()
     }
@@ -267,6 +283,12 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        handleNotificationIntent(intent)
+    }
+
+    private fun handleNotificationIntent(intent: Intent?) {
+        val tabId = intent?.getStringExtra(ReplyNotifier.EXTRA_TAB_ID)?.takeIf { it.isNotBlank() } ?: return
+        browserViewModel.selectTab(tabId)
     }
 
 }

@@ -129,9 +129,11 @@ fun BroadcastResultsDialog(
                                     }
                                 }
                                 if (isAnswered) {
-                                    Text(
+                                    MarkdownMessageView(
                                         text = item.answer,
-                                        style = MaterialTheme.typography.bodySmall
+                                        onCopyCode = { lang, code ->
+                                            onCopy("${item.target.providerLabel} ($lang)", code)
+                                        }
                                     )
                                 } else {
                                     Text(

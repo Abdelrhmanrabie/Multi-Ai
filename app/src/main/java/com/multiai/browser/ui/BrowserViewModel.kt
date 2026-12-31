@@ -163,6 +163,11 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import com.multiai.browser.data.compare.CompareHistoryStore
+import com.multiai.browser.data.compare.SavedCompareRecord
+import com.multiai.browser.data.export.MultiFormatExporter
+import com.multiai.browser.data.settings.AppLanguage
+import com.multiai.browser.scraper.LivePageOutline
 import org.json.JSONObject
 import java.io.File
 
@@ -958,6 +963,14 @@ class BrowserViewModel(application: Application) :
     private val _keptLightHosts = MutableStateFlow(darkSiteOverrides.hosts())
     val keptLightHosts: StateFlow<Set<String>> = _keptLightHosts.asStateFlow()
 
+    private val compareHistoryStore = CompareHistoryStore(application.applicationContext)
+    private val _compareHistory = MutableStateFlow(compareHistoryStore.load())
+    val compareHistory: StateFlow<List<SavedCompareRecord>> = _compareHistory.asStateFlow()
+
+    @Volatile
+    private var isAppInForeground: Boolean = true
+    private var promptQueueJob: Job? = null
+
     val compressionSettings: StateFlow<CompressionSettings> = settingsRepository.settings
 
     private val lastQuotaAlertEpochByTab = mutableMapOf<String, Long>()
@@ -1410,6 +1423,28 @@ class BrowserViewModel(application: Application) :
         webViewPool.setMaxActiveWebViews(clamped)
         _displaySettings.value = _displaySettings.value.copy(maxActiveWebViews = clamped)
         syncPoolState()
+    }
+
+    fun setAppInForeground(inForeground: Boolean) {
+        isAppInForeground = inForeground
+    }
+
+    fun setAppLanguage(language: AppLanguage) {
+        if (language == _displaySettings.value.appLanguage) return
+        displayPreferences.setAppLanguage(language)
+        _displaySettings.value = _displaySettings.value.copy(appLanguage = language)
+        _snackbarEvents.tryEmit(
+            if (language == AppLanguage.ARABIC) "تم تغيير لغة الواجهة إلى العربية" else "Interface language set to English"
+        )
+    }
+
+    private fun notifyReplyIfAway(tabId: String, summaryLabel: String) {
+        val app = getApplication<Application>()
+        if (!isAppInForeground || tabId != _uiState.value.activeTabId) {
+            if (ReplyNotifier.canPost(app)) {
+                ReplyNotifier.notifyReplyFinished(app, tabId, summaryLabel)
+            }
+        }
     }
 
     /** r274: Settings' "Clear all cache": cookies, local storage, the HTTP cache. Not the tabs, not the briefs. */
@@ -2021,6 +2056,13 @@ class BrowserViewModel(application: Application) :
         _keptLightHosts.value = darkSiteOverrides.replaceHosts(emptySet())
         webViewPool.syncDarkModeSettings()
         _snackbarEvents.tryEmit("Every site follows dark mode again")
+    }
+
+    fun removeKeptLightHost(host: String) {
+        val updated = darkSiteOverrides.setHostExcluded(host, excluded = false)
+        _keptLightHosts.value = updated
+        webViewPool.syncDarkModeSettings()
+        _snackbarEvents.tryEmit("Removed $host from light-mode list")
     }
 
     fun toggleNavigationLayout() {
@@ -3304,6 +3346,95 @@ class BrowserViewModel(application: Application) :
         }
     }
 
+    fun exportSavedTranscriptAsHtml(transcript: ChatTranscriptEntity) {
+        exportSavedTranscriptFormatted(
+            transcript = transcript,
+            extension = "html",
+            mimeType = "text/html"
+        ) { md ->
+            MultiFormatExporter.toHtml(
+                markdown = md,
+                providerLabel = transcript.providerLabel,
+                sourceUrl = transcript.sourceUrl
+            )
+        }
+    }
+
+    fun exportSavedTranscriptAsJson(transcript: ChatTranscriptEntity) {
+        exportSavedTranscriptFormatted(
+            transcript = transcript,
+            extension = "json",
+            mimeType = "application/json"
+        ) { md ->
+            MultiFormatExporter.toJson(
+                markdown = md,
+                providerLabel = transcript.providerLabel,
+                sourceUrl = transcript.sourceUrl,
+                savedAtMs = transcript.createdAtEpochMs
+            )
+        }
+    }
+
+    private fun exportSavedTranscriptFormatted(
+        transcript: ChatTranscriptEntity,
+        extension: String,
+        mimeType: String,
+        transform: (String) -> String
+    ) {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val markdown = withContext(Dispatchers.IO) {
+                if (transcript.transcriptFilePath.isNotBlank()) {
+                    runCatching { File(transcript.transcriptFilePath).readText(Charsets.UTF_8) }.getOrNull()
+                } else {
+                    null
+                }
+            }
+            if (markdown.isNullOrBlank()) {
+                _snackbarEvents.tryEmit("The transcript file is not on disk.")
+                return@launch
+            }
+            val safeProvider = transcript.providerLabel
+                .replace(Regex("[^A-Za-z0-9]+"), "_")
+                .trim('_')
+                .ifBlank { "AI" }
+            val fileName = "Chat_${safeProvider}_${transcriptExporter.buildTimestampString(transcript.createdAtEpochMs)}.$extension"
+            val payload = withContext(Dispatchers.Default) { transform(markdown) }
+            val exported = withContext(Dispatchers.IO) {
+                transcriptExporter.exportBinaryDownload(
+                    fileName = fileName,
+                    mimeType = mimeType,
+                    bytes = payload.toByteArray(Charsets.UTF_8),
+                    publishToDownloads = true,
+                    recordHistory = true
+                )
+            }
+            _snackbarEvents.tryEmit(
+                if (exported.publicDownloadUri != null) {
+                    "Saved ${exported.fileName} to Downloads."
+                } else {
+                    "Saved ${exported.fileName}."
+                }
+            )
+            val uri = runCatching {
+                FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", File(exported.internalFilePath))
+            }.getOrNull()
+            if (uri != null) {
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = mimeType
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, exported.fileName)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                val chooser = Intent.createChooser(shareIntent, "Share ${exported.fileName}").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                runCatching { app.startActivity(chooser) }
+            }
+        }
+    }
+
     fun copyActiveChatUrl() {
         val activeUrl = _uiState.value.activeTab.currentUrl
         val app = getApplication<Application>()
@@ -4569,187 +4700,200 @@ class BrowserViewModel(application: Application) :
         }
         activeOperationJob = viewModelScope.launch {
             _uiState.update {
-                it.copy(compressionStatusMessage = "Asking " + targets.size + " providers the same question...")
+                it.copy(compressionStatusMessage = "Reading last question from ${source.customLabel}...")
             }
-            try {
-                val sourceProfile = scraperConfigRepository.getProfile(
+            val sourceProfile = scraperConfigRepository.getProfile(
+                providerId = source.provider.id,
+                currentUrl = source.currentUrl
+            )
+            val sourceTranscript = runCatching {
+                readTranscriptForCompare(
+                    tabId = source.tabId,
                     providerId = source.provider.id,
-                    currentUrl = source.currentUrl
+                    providerLabel = source.customLabel,
+                    fallbackUrl = source.currentUrl,
+                    fallbackTitle = source.title,
+                    profile = sourceProfile,
+                    timestampMs = System.currentTimeMillis()
                 )
-                val sourceTranscript = runCatching {
-                    readTranscriptForCompare(
-                        tabId = source.tabId,
-                        providerId = source.provider.id,
-                        providerLabel = source.customLabel,
-                        fallbackUrl = source.currentUrl,
-                        fallbackTitle = source.title,
-                        profile = sourceProfile,
-                        timestampMs = System.currentTimeMillis()
-                    )
-                }.getOrNull()
-                val question = sourceTranscript?.messages
-                    ?.lastOrNull { it.role.equals("user", ignoreCase = true) }
-                    ?.segments
-                    ?.joinToString("\n") { it.content }
-                    ?.trim()
-                    .orEmpty()
-                if (question.isBlank()) {
-                    _snackbarEvents.tryEmit(
-                        "There is no question to broadcast: the active tab's transcript has no user turn " +
-                            "this app can read. Nothing was sent."
-                    )
-                    return@launch
-                }
-                val startedAtMs = System.currentTimeMillis()
-                val results = mutableListOf<com.multiai.browser.data.export.BroadcastResult>()
-                val deadlineAtMs = startedAtMs + com.multiai.browser.data.export.Broadcast.DEADLINE_MS
-                var stoppedAtDeadline = false
-                webViewPool.setSummarizingTabs(targets.map { it.tabId }.toSet())
-                try {
-                    for (target in targets) {
-                        val remainingForSend = deadlineAtMs - System.currentTimeMillis()
-                        if (remainingForSend <= 0L) {
-                            stoppedAtDeadline = true
-                            break
+            }.getOrNull()
+            val question = sourceTranscript?.messages
+                ?.lastOrNull { it.role.equals("user", ignoreCase = true) }
+                ?.segments
+                ?.joinToString("\n") { it.content }
+                ?.trim()
+                .orEmpty()
+            if (question.isBlank()) {
+                _uiState.update { it.copy(compressionStatusMessage = null) }
+                _snackbarEvents.tryEmit(
+                    "There is no question to broadcast: the active tab's transcript has no user turn " +
+                        "this app can read. Nothing was sent."
+                )
+                return@launch
+            }
+            executeBroadcastQuestion(question, targets, source.tabId)
+        }
+    }
+
+    private suspend fun executeBroadcastQuestion(
+        question: String,
+        targets: List<com.multiai.browser.data.export.BroadcastTarget>,
+        sourceTabId: String
+    ) {
+        _uiState.update {
+            it.copy(compressionStatusMessage = "Asking " + targets.size + " providers the same question...")
+        }
+        try {
+            val startedAtMs = System.currentTimeMillis()
+            val results = mutableListOf<com.multiai.browser.data.export.BroadcastResult>()
+            val deadlineAtMs = startedAtMs + com.multiai.browser.data.export.Broadcast.DEADLINE_MS
+            var stoppedAtDeadline = false
+            webViewPool.setSummarizingTabs(targets.map { it.tabId }.toSet())
+            try {
+                for (target in targets) {
+                    val remainingForSend = deadlineAtMs - System.currentTimeMillis()
+                    if (remainingForSend <= 0L) {
+                        stoppedAtDeadline = true
+                        break
+                    }
+                    val before = pageTextLength(target.tabId)
+                    var sendTimedOut = false
+                    val sendOutcome = try {
+                        withTimeoutOrNull(remainingForSend) {
+                            sendPromptToTabOutcome(target.tabId, question, startFresh = false)
+                        } ?: run {
+                            sendTimedOut = true
+                            null
                         }
-                        val before = pageTextLength(target.tabId)
-                        var sendTimedOut = false
-                        val sendOutcome = try {
-                            withTimeoutOrNull(remainingForSend) {
-                                sendPromptToTabOutcome(target.tabId, question, startFresh = false)
-                            } ?: run {
-                                sendTimedOut = true
-                                null
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        com.multiai.browser.data.compare.SendOutcome.Failed(
+                            e.localizedMessage ?: "send failed"
+                        )
+                    }
+                    if (sendTimedOut || sendOutcome == null) {
+                        stoppedAtDeadline = true
+                        results.add(
+                            com.multiai.browser.data.export.BroadcastResult(
+                                tabId = target.tabId,
+                                sent = false,
+                                answer = "",
+                                reason = "the broadcast stopped at its time limit while this provider was " +
+                                    "still being sent the question",
+                                timedOut = true
+                            )
+                        )
+                        continue
+                    }
+                    if (sendOutcome is com.multiai.browser.data.compare.SendOutcome.Failed) {
+                        results.add(
+                            com.multiai.browser.data.export.BroadcastResult(
+                                tabId = target.tabId,
+                                sent = false,
+                                answer = "",
+                                reason = sendOutcome.reason
+                            )
+                        )
+                        continue
+                    }
+                    val tab = _uiState.value.tabs[target.tabId]
+                    val profile = scraperConfigRepository.getProfile(
+                        providerId = target.providerId,
+                        currentUrl = tab?.currentUrl.orEmpty()
+                    )
+                    val remainingForRead = deadlineAtMs - System.currentTimeMillis()
+                    var readTimedOut = remainingForRead <= 0L
+                    val verdict = if (readTimedOut) {
+                        null
+                    } else {
+                        try {
+                            withTimeoutOrNull(remainingForRead) {
+                                awaitAnswer(
+                                    tabId = target.tabId,
+                                    providerId = target.providerId,
+                                    providerLabel = target.providerLabel,
+                                    fallbackUrl = tab?.currentUrl.orEmpty(),
+                                    fallbackTitle = tab?.title ?: target.providerLabel,
+                                    profile = profile,
+                                    beforeLength = before
+                                )
                             }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
-                            com.multiai.browser.data.compare.SendOutcome.Failed(
-                                e.localizedMessage ?: "send failed"
-                            )
+                            null
                         }
-                        if (sendTimedOut || sendOutcome == null) {
+                    }
+                    if (verdict == null && System.currentTimeMillis() >= deadlineAtMs) readTimedOut = true
+                    when {
+                        readTimedOut -> {
                             stoppedAtDeadline = true
                             results.add(
                                 com.multiai.browser.data.export.BroadcastResult(
                                     tabId = target.tabId,
-                                    sent = false,
+                                    sent = true,
                                     answer = "",
                                     reason = "the broadcast stopped at its time limit while this provider was " +
-                                        "still being sent the question",
+                                        "still answering",
                                     timedOut = true
                                 )
                             )
-                            continue
                         }
-                        if (sendOutcome is com.multiai.browser.data.compare.SendOutcome.Failed) {
+                        verdict is AnswerWait.Verdict.Read -> {
                             results.add(
                                 com.multiai.browser.data.export.BroadcastResult(
                                     tabId = target.tabId,
-                                    sent = false,
-                                    answer = "",
-                                    reason = sendOutcome.reason
+                                    sent = true,
+                                    answer = verdict.text,
+                                    reason = ""
                                 )
                             )
-                            continue
                         }
-                        val tab = _uiState.value.tabs[target.tabId]
-                        val profile = scraperConfigRepository.getProfile(
-                            providerId = target.providerId,
-                            currentUrl = tab?.currentUrl.orEmpty()
-                        )
-                        val remainingForRead = deadlineAtMs - System.currentTimeMillis()
-                        var readTimedOut = remainingForRead <= 0L
-                        val verdict = if (readTimedOut) {
-                            null
-                        } else {
-                            try {
-                                withTimeoutOrNull(remainingForRead) {
-                                    awaitAnswer(
-                                        tabId = target.tabId,
-                                        providerId = target.providerId,
-                                        providerLabel = target.providerLabel,
-                                        fallbackUrl = tab?.currentUrl.orEmpty(),
-                                        fallbackTitle = tab?.title ?: target.providerLabel,
-                                        profile = profile,
-                                        beforeLength = before
-                                    )
-                                }
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                null
-                            }
-                        }
-                        if (verdict == null && System.currentTimeMillis() >= deadlineAtMs) readTimedOut = true
-                        when {
-                            readTimedOut -> {
-                                stoppedAtDeadline = true
-                                results.add(
-                                    com.multiai.browser.data.export.BroadcastResult(
-                                        tabId = target.tabId,
-                                        sent = true,
-                                        answer = "",
-                                        reason = "the broadcast stopped at its time limit while this provider was " +
-                                            "still answering",
-                                        timedOut = true
-                                    )
+                        else -> {
+                            results.add(
+                                com.multiai.browser.data.export.BroadcastResult(
+                                    tabId = target.tabId,
+                                    sent = true,
+                                    answer = "",
+                                    reason = verdict?.let { AnswerWait.sentence(it) }
+                                        ?: "the prompt was sent, and no answer was read back"
                                 )
-                            }
-                            verdict is AnswerWait.Verdict.Read -> {
-                                results.add(
-                                    com.multiai.browser.data.export.BroadcastResult(
-                                        tabId = target.tabId,
-                                        sent = true,
-                                        answer = verdict.text,
-                                        reason = ""
-                                    )
-                                )
-                            }
-                            else -> {
-                                results.add(
-                                    com.multiai.browser.data.export.BroadcastResult(
-                                        tabId = target.tabId,
-                                        sent = true,
-                                        answer = "",
-                                        reason = verdict?.let { AnswerWait.sentence(it) }
-                                            ?: "the prompt was sent, and no answer was read back"
-                                    )
-                                )
-                            }
+                            )
                         }
                     }
-                } finally {
-                    webViewPool.setSummarizingTabs(emptySet())
                 }
-
-                val run = com.multiai.browser.data.export.Broadcast.run(
-                    question = question,
-                    targets = targets,
-                    results = results,
-                    startedAtMs = startedAtMs,
-                    stoppedAtDeadline = stoppedAtDeadline
-                )
-                _uiState.update {
-                    it.copy(latestBroadcastRun = run, showBroadcastResultsDialog = true)
-                }
-                val written = runCatching {
-                    withContext(Dispatchers.IO) {
-                        transcriptExporter.exportMarkdown(
-                            markdownContent = run.markdown(),
-                            timestampMs = startedAtMs,
-                            publishToDownloads = true
-                        )
-                    }
-                }.getOrNull()
-                DiagnosticRecorder.logSync("BROADCAST", run.summaryLine())
-                _snackbarEvents.tryEmit(
-                    if (written != null) run.summaryLine() + ". Saved " + written.fileName + "."
-                    else run.summaryLine() + ". The document could not be written."
-                )
             } finally {
-                _uiState.update { it.copy(compressionStatusMessage = null) }
+                webViewPool.setSummarizingTabs(emptySet())
             }
+
+            val run = com.multiai.browser.data.export.Broadcast.run(
+                question = question,
+                targets = targets,
+                results = results,
+                startedAtMs = startedAtMs,
+                stoppedAtDeadline = stoppedAtDeadline
+            )
+            _uiState.update {
+                it.copy(latestBroadcastRun = run, showBroadcastResultsDialog = true)
+            }
+            val written = runCatching {
+                withContext(Dispatchers.IO) {
+                    transcriptExporter.exportMarkdown(
+                        markdownContent = run.markdown(),
+                        timestampMs = startedAtMs,
+                        publishToDownloads = true
+                    )
+                }
+            }.getOrNull()
+            DiagnosticRecorder.logSync("BROADCAST", run.summaryLine())
+            notifyReplyIfAway(sourceTabId, run.summaryLine())
+            _snackbarEvents.tryEmit(
+                if (written != null) run.summaryLine() + ". Saved " + written.fileName + "."
+                else run.summaryLine() + ". The document could not be written."
+            )
+        } finally {
+            _uiState.update { it.copy(compressionStatusMessage = null) }
         }
     }
 
@@ -5031,9 +5175,16 @@ class BrowserViewModel(application: Application) :
                 }
 
                 val finalSession = _uiState.value.compareSession ?: startedSession
+                if (finalSession.settled && finalSession.sides.any { it.status == com.multiai.browser.data.compare.CompareSideStatus.ANSWERED }) {
+                    _compareHistory.value = compareHistoryStore.append(finalSession)
+                }
                 _uiState.update { it.copy(isComparing = false) }
                 _snackbarEvents.tryEmit(
                     if (finalSession.settled) "The comparison is ready." else "The comparison did not finish."
+                )
+                notifyReplyIfAway(
+                    leftTabId,
+                    "Compare: ${finalSession.left.providerLabel} vs ${finalSession.right.providerLabel}"
                 )
                 DiagnosticRecorder.logSync(
                     "COMPARE",
@@ -5044,6 +5195,241 @@ class BrowserViewModel(application: Application) :
                 _uiState.update { it.copy(isComparing = false) }
             }
         }
+    }
+
+    fun restoreCompareFromHistory(record: SavedCompareRecord) {
+        _uiState.update {
+            it.copy(
+                comparePrompt = record.session.prompt,
+                compareLeftProviderId = record.session.left.providerId.ifBlank { it.compareLeftProviderId },
+                compareRightProviderId = record.session.right.providerId.ifBlank { it.compareRightProviderId },
+                compareSession = record.session,
+                showCompareDialog = true
+            )
+        }
+    }
+
+    fun clearCompareHistory() {
+        compareHistoryStore.clear()
+        _compareHistory.value = emptyList()
+        _snackbarEvents.tryEmit("Cleared comparison history.")
+    }
+
+    // ── ChatHub-style Quick Send Bar ─────────────────────────────────────────
+
+    fun toggleQuickSendBar() {
+        _uiState.update { it.copy(quickSendBarOpen = !it.quickSendBarOpen) }
+    }
+
+    fun setQuickSendPrompt(text: String) {
+        _uiState.update { it.copy(quickSendPrompt = text) }
+    }
+
+    fun sendQuickPromptToActiveTab() {
+        val state = _uiState.value
+        val prompt = state.quickSendPrompt.trim()
+        if (prompt.isBlank()) {
+            _snackbarEvents.tryEmit("Write a prompt first.")
+            return
+        }
+        val activeTab = state.activeTab
+        _uiState.update { it.copy(quickSendPrompt = "") }
+        viewModelScope.launch {
+            val outcome = sendPromptToTabOutcome(activeTab.tabId, prompt, startFresh = false)
+            _snackbarEvents.tryEmit(
+                when (outcome) {
+                    is com.multiai.browser.data.compare.SendOutcome.Sent ->
+                        "Sent to ${activeTab.customLabel}."
+                    is com.multiai.browser.data.compare.SendOutcome.Failed ->
+                        "Could not send: ${outcome.reason}"
+                }
+            )
+        }
+    }
+
+    fun openCompareWithQuickPrompt() {
+        val prompt = _uiState.value.quickSendPrompt.trim()
+        _uiState.update { state ->
+            val defaultLeft = state.compareLeftProviderId
+                ?: state.activeTab.provider.id.takeIf { it.isNotBlank() && it != "generic" }
+            val defaultRight = state.compareRightProviderId
+                ?: state.orderedTabs.firstOrNull {
+                    it.provider.id.isNotBlank() && it.provider.id != "generic" && it.provider.id != defaultLeft
+                }?.provider?.id
+            state.copy(
+                quickSendBarOpen = false,
+                comparePrompt = if (prompt.isNotBlank()) prompt else state.comparePrompt,
+                compareLeftProviderId = defaultLeft,
+                compareRightProviderId = defaultRight,
+                showCompareDialog = true
+            )
+        }
+    }
+
+    fun broadcastQuickPrompt() {
+        val state = _uiState.value
+        if (state.isExtracting || state.isCompressing || state.isSecondOpinionSending) return
+        val prompt = state.quickSendPrompt.trim()
+        if (prompt.isBlank()) {
+            _snackbarEvents.tryEmit("Write a prompt to broadcast first.")
+            return
+        }
+        val targets = com.multiai.browser.data.export.Broadcast.targets(
+            state.orderedTabs
+                .filter { it.provider.id.isNotBlank() }
+                .map { tab ->
+                    com.multiai.browser.data.export.BroadcastTarget(
+                        tabId = tab.tabId,
+                        providerId = tab.provider.id,
+                        providerLabel = tab.customLabel.ifBlank { tab.provider.label }
+                    )
+                }
+        )
+        if (targets.isEmpty()) {
+            _snackbarEvents.tryEmit("No open AI tabs to broadcast to.")
+            return
+        }
+        val sourceTabId = state.activeTabId
+        _uiState.update { it.copy(quickSendPrompt = "", quickSendBarOpen = false) }
+        activeOperationJob = viewModelScope.launch {
+            executeBroadcastQuestion(prompt, targets, sourceTabId)
+        }
+    }
+
+    // ── Ophel-style Sequential Prompt Queue ──────────────────────────────────
+
+    fun openPromptQueueDialog() {
+        _uiState.update { it.copy(showPromptQueueDialog = true) }
+    }
+
+    fun dismissPromptQueueDialog() {
+        _uiState.update { it.copy(showPromptQueueDialog = false) }
+    }
+
+    fun addPromptToQueue(prompt: String) {
+        val clean = prompt.trim()
+        if (clean.isEmpty()) return
+        _uiState.update { it.copy(promptQueue = it.promptQueue + clean) }
+    }
+
+    fun removePromptFromQueue(index: Int) {
+        _uiState.update { state ->
+            if (index !in state.promptQueue.indices) return@update state
+            state.copy(promptQueue = state.promptQueue.filterIndexed { i, _ -> i != index })
+        }
+    }
+
+    fun clearPromptQueue() {
+        promptQueueJob?.cancel()
+        _uiState.update {
+            it.copy(
+                promptQueue = emptyList(),
+                isPromptQueueRunning = false,
+                promptQueueStatus = null
+            )
+        }
+    }
+
+    fun startPromptQueue() {
+        val state = _uiState.value
+        if (state.isPromptQueueRunning || state.promptQueue.isEmpty()) return
+        val tabId = state.activeTabId
+        val tab = state.tabs[tabId] ?: state.activeTab
+        promptQueueJob?.cancel()
+        promptQueueJob = viewModelScope.launch {
+            webViewPool.setSummarizingTabs(setOf(tabId))
+            _uiState.update { it.copy(isPromptQueueRunning = true, promptQueueStatus = "Starting queue...") }
+            var completed = 0
+            try {
+                while (true) {
+                    val currentQueue = _uiState.value.promptQueue
+                    val nextPrompt = currentQueue.firstOrNull() ?: break
+                    _uiState.update {
+                        it.copy(
+                            promptQueueStatus = "Sending ${completed + 1} (${currentQueue.size} remaining)..."
+                        )
+                    }
+                    val before = pageTextLength(tabId)
+                    val outcome = sendPromptToTabOutcome(tabId, nextPrompt, startFresh = false)
+                    if (outcome is com.multiai.browser.data.compare.SendOutcome.Failed) {
+                        _uiState.update {
+                            it.copy(
+                                isPromptQueueRunning = false,
+                                promptQueueStatus = "Stopped: ${outcome.reason}"
+                            )
+                        }
+                        _snackbarEvents.tryEmit("Prompt queue stopped: ${outcome.reason}")
+                        return@launch
+                    }
+                    _uiState.update {
+                        it.copy(
+                            promptQueue = it.promptQueue.drop(1),
+                            promptQueueStatus = "Waiting for reply to finish..."
+                        )
+                    }
+                    val currentTab = _uiState.value.tabs[tabId] ?: tab
+                    val profile = scraperConfigRepository.getProfile(currentTab.provider.id, currentTab.currentUrl)
+                    awaitAnswer(
+                        tabId = tabId,
+                        providerId = currentTab.provider.id,
+                        providerLabel = currentTab.customLabel,
+                        fallbackUrl = currentTab.currentUrl,
+                        fallbackTitle = currentTab.title,
+                        profile = profile,
+                        beforeLength = before
+                    )
+                    completed++
+                }
+                _uiState.update {
+                    it.copy(
+                        isPromptQueueRunning = false,
+                        promptQueueStatus = "Finished $completed queued prompt${if (completed == 1) "" else "s"}."
+                    )
+                }
+                notifyReplyIfAway(tabId, "Prompt queue ($completed completed)")
+                _snackbarEvents.tryEmit("Finished $completed queued prompt(s) on ${tab.customLabel}.")
+            } finally {
+                webViewPool.setSummarizingTabs(emptySet())
+                _uiState.update { it.copy(isPromptQueueRunning = false) }
+            }
+        }
+    }
+
+    fun stopPromptQueue() {
+        promptQueueJob?.cancel()
+        promptQueueJob = null
+        _uiState.update {
+            it.copy(isPromptQueueRunning = false, promptQueueStatus = "Paused by user.")
+        }
+    }
+
+    // ── Ophel-style Live In-Page Chat Outline ────────────────────────────────
+
+    fun openLiveOutlineDialog() {
+        _uiState.update { it.copy(showLiveOutlineDialog = true) }
+        refreshLiveOutline()
+    }
+
+    fun dismissLiveOutlineDialog() {
+        _uiState.update { it.copy(showLiveOutlineDialog = false) }
+    }
+
+    fun refreshLiveOutline() {
+        val tab = _uiState.value.activeTab
+        val profile = scraperConfigRepository.getProfile(tab.provider.id, tab.currentUrl)
+        viewModelScope.launch {
+            val raw = runCatching {
+                webViewPool.evaluateJavascriptAsync(tab.tabId, LivePageOutline.extractScript(profile))
+            }.getOrNull()
+            val items = LivePageOutline.parseItems(raw)
+            _uiState.update { it.copy(liveOutlineItems = items) }
+        }
+    }
+
+    fun jumpToLiveOutlineItem(index: Int) {
+        val tabId = _uiState.value.activeTabId
+        _uiState.update { it.copy(showLiveOutlineDialog = false) }
+        webViewPool.evaluateJavascript(tabId, LivePageOutline.jumpScript(index))
     }
 
     /**
@@ -8543,6 +8929,28 @@ class BrowserViewModel(application: Application) :
             protectedTabId = protectedTabId
         )
         syncPoolState()
+    }
+
+    fun setAppInForeground(inForeground: Boolean) {
+        isAppInForeground = inForeground
+    }
+
+    fun setAppLanguage(language: AppLanguage) {
+        if (language == _displaySettings.value.appLanguage) return
+        displayPreferences.setAppLanguage(language)
+        _displaySettings.value = _displaySettings.value.copy(appLanguage = language)
+        _snackbarEvents.tryEmit(
+            if (language == AppLanguage.ARABIC) "تم تغيير لغة الواجهة إلى العربية" else "Interface language set to English"
+        )
+    }
+
+    private fun notifyReplyIfAway(tabId: String, summaryLabel: String) {
+        val app = getApplication<Application>()
+        if (!isAppInForeground || tabId != _uiState.value.activeTabId) {
+            if (ReplyNotifier.canPost(app)) {
+                ReplyNotifier.notifyReplyFinished(app, tabId, summaryLabel)
+            }
+        }
     }
 
     private fun syncPoolState() {

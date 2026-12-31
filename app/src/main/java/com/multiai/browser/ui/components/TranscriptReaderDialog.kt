@@ -61,6 +61,8 @@ private data class ReaderTurn(
 fun TranscriptReaderDialog(
     transcript: ChatTranscriptEntity,
     onCopyText: (label: String, text: String) -> Unit,
+    onExportHtml: ((ChatTranscriptEntity) -> Unit)? = null,
+    onExportJson: ((ChatTranscriptEntity) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     var turns by remember(transcript.id) { mutableStateOf<List<ReaderTurn>?>(null) }
@@ -238,17 +240,27 @@ fun TranscriptReaderDialog(
                                             }
                                         }
                                     }
-                                    Text(
+                                    MarkdownMessageView(
                                         text = turn.body,
-                                        style = if (turn.hasCode) {
-                                            MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-                                        } else {
-                                            MaterialTheme.typography.bodySmall
+                                        onCopyCode = { lang, code ->
+                                            onCopyText("${turn.heading} ($lang)", code)
                                         }
                                     )
                                 }
                             }
                         }
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            if (onExportHtml != null || onExportJson != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (onExportHtml != null) {
+                        TextButton(onClick = { onExportHtml(transcript) }) { Text("HTML") }
+                    }
+                    if (onExportJson != null) {
+                        TextButton(onClick = { onExportJson(transcript) }) { Text("JSON") }
                     }
                 }
             }

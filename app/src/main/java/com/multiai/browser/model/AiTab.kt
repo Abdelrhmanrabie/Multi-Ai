@@ -282,9 +282,17 @@ data class BrowserUiState(
     val compareStartFresh: Boolean = true,
     val compareSession: com.multiai.browser.data.compare.CompareSession? = null,
     val isComparing: Boolean = false,
-    // ── Broadcast results & Find-in-Page ────────────────────────────────────
+    // ── Broadcast results, Quick Send, Prompt Queue, Outline & Find-in-Page ─
     val latestBroadcastRun: com.multiai.browser.data.export.BroadcastRun? = null,
     val showBroadcastResultsDialog: Boolean = false,
+    val quickSendBarOpen: Boolean = false,
+    val quickSendPrompt: String = "",
+    val promptQueue: List<String> = emptyList(),
+    val isPromptQueueRunning: Boolean = false,
+    val promptQueueStatus: String? = null,
+    val showPromptQueueDialog: Boolean = false,
+    val liveOutlineItems: List<com.multiai.browser.scraper.LiveOutlineItem> = emptyList(),
+    val showLiveOutlineDialog: Boolean = false,
     val findInPageOpen: Boolean = false,
     val findInPageQuery: String = "",
     val findInPageMatchIndex: Int = 0,

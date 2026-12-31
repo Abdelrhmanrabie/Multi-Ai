@@ -26,6 +26,7 @@ import com.multiai.browser.R
 object ReplyNotifier {
 
     const val CHANNEL_ID = "reply_finished"
+    const val EXTRA_TAB_ID = "com.multiai.browser.EXTRA_NOTIFICATION_TAB_ID"
     private const val CHANNEL_NAME = "Finished replies"
     private const val NOTIFICATION_ID_BASE = 4200
 
@@ -62,7 +63,8 @@ object ReplyNotifier {
             context,
             tabId.hashCode(),
             Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(EXTRA_TAB_ID, tabId)
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )

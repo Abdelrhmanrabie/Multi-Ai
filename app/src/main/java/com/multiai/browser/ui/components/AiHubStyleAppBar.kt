@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.ArrowDownward
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.FindInPage
+import androidx.compose.material.icons.rounded.FormatListNumbered
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
@@ -37,6 +39,7 @@ import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
@@ -216,10 +219,13 @@ internal fun shellIcon(entry: ShellMenuEntry): ImageVector = when (entry.action)
     ShellAction.SCROLL_TO_TOP -> Icons.Rounded.ArrowUpward
     ShellAction.SCROLL_TO_BOTTOM -> Icons.Rounded.ArrowDownward
     ShellAction.FIND_IN_PAGE -> Icons.Rounded.FindInPage
+    ShellAction.LIVE_OUTLINE -> Icons.Rounded.FormatListNumbered
     ShellAction.HOME -> Icons.Rounded.Home
     ShellAction.DESKTOP_VIEW -> Icons.Rounded.DesktopWindows
     ShellAction.KEEP_LIGHT -> Icons.Rounded.LightMode
+    ShellAction.QUICK_SEND -> Icons.AutoMirrored.Rounded.Send
     ShellAction.PROMPT_LIBRARY -> Icons.Rounded.AutoAwesome
+    ShellAction.PROMPT_QUEUE -> Icons.Rounded.PlaylistPlay
     ShellAction.COPY_LAST_REPLY -> Icons.Rounded.ContentCopy
     ShellAction.SUMMARIZE -> Icons.Rounded.Summarize
     ShellAction.SAVE_MARKDOWN -> Icons.Rounded.Description

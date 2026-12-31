@@ -23,12 +23,15 @@ enum class ShellAction {
     SCROLL_TO_TOP,
     SCROLL_TO_BOTTOM,
     FIND_IN_PAGE,
+    LIVE_OUTLINE,
     HOME,
     DESKTOP_VIEW,
     KEEP_LIGHT,
+    QUICK_SEND,
     SUMMARIZE,
     COPY_LAST_REPLY,
     PROMPT_LIBRARY,
+    PROMPT_QUEUE,
     SAVE_MARKDOWN,
     BULK_EXPORT,
     CHAT_IMAGE,
@@ -181,16 +184,29 @@ object ShellOverflow {
         out += ShellMenuEntry(ShellAction.SCROLL_TO_TOP, "Scroll to top", ShellGroup.PAGE, "up")
         out += ShellMenuEntry(ShellAction.SCROLL_TO_BOTTOM, "Scroll to bottom", ShellGroup.PAGE, "down")
         out += ShellMenuEntry(ShellAction.FIND_IN_PAGE, "Find in page", ShellGroup.PAGE, "find")
+        out += ShellMenuEntry(ShellAction.LIVE_OUTLINE, "Chat outline", ShellGroup.PAGE, "outline")
         out += ShellMenuEntry(ShellAction.HOME, "Back to provider home", ShellGroup.PAGE, "home")
         out += ShellMenuEntry(ShellAction.DESKTOP_VIEW, "Desktop site", ShellGroup.PAGE, "desktop")
         out += ShellMenuEntry(ShellAction.KEEP_LIGHT, "Keep this site light", ShellGroup.PAGE, "light")
 
         // ── what this app is for ─────────────────────────────────────────────
         out += ShellMenuEntry(
+            ShellAction.QUICK_SEND,
+            "Quick send bar",
+            ShellGroup.CHAT,
+            "quickSend"
+        )
+        out += ShellMenuEntry(
             ShellAction.PROMPT_LIBRARY,
             "Prompt templates",
             ShellGroup.CHAT,
             "prompts"
+        )
+        out += ShellMenuEntry(
+            ShellAction.PROMPT_QUEUE,
+            "Prompt queue",
+            ShellGroup.CHAT,
+            "queue"
         )
         out += ShellMenuEntry(
             ShellAction.COPY_LAST_REPLY,

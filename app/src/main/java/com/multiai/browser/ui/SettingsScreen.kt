@@ -115,7 +115,11 @@ fun SettingsScreen(
      * screen: this screen reads no store of its own.
      */
     keptLightHosts: List<String> = emptyList(),
+    onRemoveKeptLightHost: (String) -> Unit = {},
     onClearKeptLightHosts: () -> Unit = {},
+    appLanguage: com.multiai.browser.data.settings.AppLanguage =
+        com.multiai.browser.data.settings.AppLanguage.ENGLISH,
+    onChangeAppLanguage: (com.multiai.browser.data.settings.AppLanguage) -> Unit = {},
     googleUaSpoofEnabled: Boolean = true,
     onToggleGoogleUaSpoof: (Boolean) -> Unit = {},
     autoScrollCaptureEnabled: Boolean = true,
@@ -1563,6 +1567,20 @@ fun SettingsScreen(
 
             SettingsCard {
                 SettingsChoiceRow(
+                    title = "Language",
+                    description = "App interface language and RTL layout.",
+                    options = com.multiai.browser.data.settings.AppLanguage.values().map { it.label },
+                    selectedIndex = com.multiai.browser.data.settings.AppLanguage.values()
+                        .indexOf(appLanguage)
+                        .coerceAtLeast(0),
+                    onSelect = { index ->
+                        onChangeAppLanguage(com.multiai.browser.data.settings.AppLanguage.values()[index])
+                    }
+                )
+            }
+
+            SettingsCard {
+                SettingsChoiceRow(
                     title = "Page text size",
                     description = "How large a page's own text is drawn, on every service.",
                     options = DisplaySettings.TEXT_ZOOM_CHOICES.map { "$it%" },
@@ -1605,41 +1623,61 @@ fun SettingsScreen(
                 }
             }
 
-            // r403: the kept-light list, drawn beside the switch whose exceptions it is. Same card as the
-            // dark-mode switch above, because it is part of that setting rather than a new surface.
+            // r403/r405: the kept-light list with per-host removal beside Clear.
             Surface(
                 shape = MaterialTheme.shapes.large,
                 tonalElevation = 2.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text(
-                            text = "Sites kept light",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = if (keptLightHosts.isEmpty()) {
-                                "No site is kept light. Keep this site light, in the menu, adds the page you are on."
-                            } else {
-                                keptLightHosts.joinToString(", ") + ". Dark mode is off on these sites."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Sites kept light",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = if (keptLightHosts.isEmpty()) {
+                                    "No site is kept light. Keep this site light, in the menu, adds the page you are on."
+                                } else {
+                                    "Dark mode is off on these sites. Tap a host to re-enable dark mode."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (keptLightHosts.isNotEmpty()) {
+                            TextButton(onClick = onClearKeptLightHosts) { Text("Clear") }
+                        }
                     }
-                    if (keptLightHosts.isNotEmpty()) {
-                        TextButton(onClick = onClearKeptLightHosts) { Text("Clear") }
+                    keptLightHosts.forEach { host ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = host,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = { onRemoveKeptLightHost(host) }) {
+                                Text("Remove")
+                            }
+                        }
                     }
                 }
             }

@@ -128,11 +128,14 @@ import com.multiai.browser.ui.components.BroadcastResultsDialog
 import com.multiai.browser.ui.components.CaptureLedgerDialog
 import com.multiai.browser.ui.components.DiagnosticRecordingBanner
 import com.multiai.browser.ui.components.FindInPageBar
+import com.multiai.browser.ui.components.LiveOutlineDialog
 import com.multiai.browser.ui.components.MemoryDialog
 import com.multiai.browser.ui.components.PersistentWebViewHost
 import com.multiai.browser.ui.components.PromptLibraryDialog
+import com.multiai.browser.ui.components.PromptQueueDialog
 import com.multiai.browser.ui.components.ProviderDrawerSheet
 import com.multiai.browser.ui.components.ProviderStatusDialog
+import com.multiai.browser.ui.components.QuickSendBar
 import com.multiai.browser.ui.components.TranscriptReaderDialog
 import com.multiai.browser.ui.ProviderManageScreen
 import androidx.compose.ui.graphics.Color
@@ -153,6 +156,7 @@ fun BrowserScreen(
     val shareEnabled by viewModel.shareEnabled.collectAsState()
     val keptLightHosts by viewModel.keptLightHosts.collectAsState()
     val compressionSettings by viewModel.compressionSettings.collectAsState()
+    val compareHistory by viewModel.compareHistory.collectAsState()
     // r377: the sentence left on screen by the last save that lost pages, held in the view model so a rotation keeps it.
     val captureNotice by viewModel.captureNotice.collectAsState()
     // r274: the reading size and the keep-alive cap, for the settings rows.
@@ -379,10 +383,13 @@ fun BrowserScreen(
             ShellAction.SCROLL_TO_TOP -> viewModel.scrollActiveTabToTop()
             ShellAction.SCROLL_TO_BOTTOM -> viewModel.scrollActiveTabToBottom()
             ShellAction.FIND_IN_PAGE -> viewModel.openFindInPage()
+            ShellAction.LIVE_OUTLINE -> viewModel.openLiveOutlineDialog()
             ShellAction.HOME -> viewModel.resetActiveTabToProviderHome()
             ShellAction.DESKTOP_VIEW -> viewModel.toggleDesktopModeActiveTab()
             ShellAction.KEEP_LIGHT -> viewModel.toggleActiveSiteKeptLight()
+            ShellAction.QUICK_SEND -> viewModel.toggleQuickSendBar()
             ShellAction.PROMPT_LIBRARY -> showPromptLibrary = true
+            ShellAction.PROMPT_QUEUE -> viewModel.openPromptQueueDialog()
             ShellAction.COPY_LAST_REPLY -> viewModel.copyLastReplyActiveTab()
             ShellAction.SUMMARIZE -> viewModel.summarizeChatOnlyActiveTab()
             ShellAction.SAVE_MARKDOWN -> viewModel.downloadActiveTabAsMarkdown()
@@ -512,13 +519,44 @@ fun BrowserScreen(
             PromptLibraryDialog(
                 onDismiss = { showPromptLibrary = false },
                 savedPrompts = savedPrompts,
-                onInsert = viewModel::insertSavedPrompt,
+                onInsert = { prompt ->
+                    if (uiState.quickSendBarOpen) {
+                        viewModel.setQuickSendPrompt(prompt.text)
+                    } else {
+                        viewModel.insertSavedPrompt(prompt)
+                    }
+                },
                 onSend = viewModel::insertAndSendPrompt,
                 onSavePrompt = { prompt ->
                     if (savedPrompts.none { it.id == prompt.id }) {
                         viewModel.saveSavedPrompts(savedPrompts + prompt)
                     }
                 }
+            )
+        }
+
+        if (uiState.showPromptQueueDialog) {
+            PromptQueueDialog(
+                activeTabLabel = activeTab.customLabel,
+                queuedPrompts = uiState.promptQueue,
+                isRunning = uiState.isPromptQueueRunning,
+                statusMessage = uiState.promptQueueStatus,
+                onAddPrompt = viewModel::addPromptToQueue,
+                onRemoveAt = viewModel::removePromptFromQueue,
+                onClear = viewModel::clearPromptQueue,
+                onStartQueue = viewModel::startPromptQueue,
+                onStopQueue = viewModel::stopPromptQueue,
+                onDismiss = viewModel::dismissPromptQueueDialog
+            )
+        }
+
+        if (uiState.showLiveOutlineDialog) {
+            LiveOutlineDialog(
+                tabLabel = activeTab.customLabel,
+                items = uiState.liveOutlineItems,
+                onJump = viewModel::jumpToLiveOutlineItem,
+                onRefresh = viewModel::refreshLiveOutline,
+                onDismiss = viewModel::dismissLiveOutlineDialog
             )
         }
 
@@ -802,6 +840,25 @@ fun BrowserScreen(
                         }
                     }
                 }
+
+                if (uiState.quickSendBarOpen) {
+                    QuickSendBar(
+                        prompt = uiState.quickSendPrompt,
+                        activeLabel = activeTab.customLabel,
+                        openTabCount = orderedTabs.size,
+                        isSending = uiState.isComparing || !uiState.compressionStatusMessage.isNullOrBlank(),
+                        onPromptChange = viewModel::setQuickSendPrompt,
+                        onSendActive = viewModel::sendQuickPromptToActiveTab,
+                        onSendCompare = viewModel::openCompareWithQuickPrompt,
+                        onSendBroadcastAll = viewModel::broadcastQuickPrompt,
+                        onOpenTemplates = { showPromptLibrary = true },
+                        onClose = viewModel::toggleQuickSendBar,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .imePadding()
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    )
+                }
             }
 
             // r273: the manage screen sits on top of Settings, which is where it is opened from, so closing it
@@ -827,7 +884,10 @@ fun BrowserScreen(
                     darkModeForWebsites = uiState.darkModeForWebsites,
                     onToggleDarkModeForWebsites = viewModel::setDarkModeForWebsites,
                     keptLightHosts = keptLightHosts.sorted(),
+                    onRemoveKeptLightHost = viewModel::removeKeptLightHost,
                     onClearKeptLightHosts = viewModel::clearKeptLightSites,
+                    appLanguage = displaySettings.appLanguage,
+                    onChangeAppLanguage = viewModel::setAppLanguage,
                     googleUaSpoofEnabled = uiState.googleUaSpoofEnabled,
                     onToggleGoogleUaSpoof = viewModel::setGoogleUaSpoofEnabled,
                     autoScrollCaptureEnabled = uiState.autoScrollCaptureEnabled,
@@ -947,6 +1007,7 @@ fun BrowserScreen(
             providers = viewModel.providerEntries.map { entry -> entry.id to entry.label },
             openProviderIds = orderedTabs.map { it.provider.id },
             savedPrompts = savedPrompts,
+            compareHistory = compareHistory,
             prompt = uiState.comparePrompt,
             leftProviderId = uiState.compareLeftProviderId,
             rightProviderId = uiState.compareRightProviderId,
@@ -963,6 +1024,8 @@ fun BrowserScreen(
             },
             onJumpToTab = viewModel::jumpToCompareTab,
             onAskJudge = viewModel::askJudgeOnComparison,
+            onRestoreHistory = viewModel::restoreCompareFromHistory,
+            onClearHistory = viewModel::clearCompareHistory,
             aftercare = com.multiai.browser.data.compare.CompareRules.aftercareSentence(
                 com.multiai.browser.data.compare.CompareRules.tabPlan(
                     leftProviderId = uiState.compareLeftProviderId.orEmpty(),
@@ -1045,6 +1108,8 @@ fun BrowserScreen(
             onExportOrShare = viewModel::exportOrShareSavedTranscript,
             onExportPdf = viewModel::exportSavedTranscriptAsPdf,
             onExportImage = viewModel::exportSavedTranscriptAsImage,
+            onExportHtml = viewModel::exportSavedTranscriptAsHtml,
+            onExportJson = viewModel::exportSavedTranscriptAsJson,
             onMerge = viewModel::mergeSavedTranscripts,
             onDelete = viewModel::deleteSavedConversation,
             onDeleteSelected = viewModel::deleteSavedConversations,
@@ -1157,6 +1222,25 @@ fun BrowserScreen(
                         Text("OK")
                     }
                 }
+
+                if (uiState.quickSendBarOpen) {
+                    QuickSendBar(
+                        prompt = uiState.quickSendPrompt,
+                        activeLabel = activeTab.customLabel,
+                        openTabCount = orderedTabs.size,
+                        isSending = uiState.isComparing || !uiState.compressionStatusMessage.isNullOrBlank(),
+                        onPromptChange = viewModel::setQuickSendPrompt,
+                        onSendActive = viewModel::sendQuickPromptToActiveTab,
+                        onSendCompare = viewModel::openCompareWithQuickPrompt,
+                        onSendBroadcastAll = viewModel::broadcastQuickPrompt,
+                        onOpenTemplates = { showPromptLibrary = true },
+                        onClose = viewModel::toggleQuickSendBar,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .imePadding()
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    )
+                }
             },
             dismissButton = {
                 TextButton(onClick = viewModel::dismissSummarizationError) {
@@ -1267,6 +1351,25 @@ fun BrowserScreen(
                     ) {
                         Text("Browse Files")
                     }
+                }
+
+                if (uiState.quickSendBarOpen) {
+                    QuickSendBar(
+                        prompt = uiState.quickSendPrompt,
+                        activeLabel = activeTab.customLabel,
+                        openTabCount = orderedTabs.size,
+                        isSending = uiState.isComparing || !uiState.compressionStatusMessage.isNullOrBlank(),
+                        onPromptChange = viewModel::setQuickSendPrompt,
+                        onSendActive = viewModel::sendQuickPromptToActiveTab,
+                        onSendCompare = viewModel::openCompareWithQuickPrompt,
+                        onSendBroadcastAll = viewModel::broadcastQuickPrompt,
+                        onOpenTemplates = { showPromptLibrary = true },
+                        onClose = viewModel::toggleQuickSendBar,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .imePadding()
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    )
                 }
             }
         )
@@ -1444,6 +1547,25 @@ private fun NewTopicWorkspaceDialog(
                             label = { Text(tab.customLabel, maxLines = 1) }
                         )
                     }
+                }
+
+                if (uiState.quickSendBarOpen) {
+                    QuickSendBar(
+                        prompt = uiState.quickSendPrompt,
+                        activeLabel = activeTab.customLabel,
+                        openTabCount = orderedTabs.size,
+                        isSending = uiState.isComparing || !uiState.compressionStatusMessage.isNullOrBlank(),
+                        onPromptChange = viewModel::setQuickSendPrompt,
+                        onSendActive = viewModel::sendQuickPromptToActiveTab,
+                        onSendCompare = viewModel::openCompareWithQuickPrompt,
+                        onSendBroadcastAll = viewModel::broadcastQuickPrompt,
+                        onOpenTemplates = { showPromptLibrary = true },
+                        onClose = viewModel::toggleQuickSendBar,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .imePadding()
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    )
                 }
             }
         },
@@ -2040,6 +2162,8 @@ private fun SavedBriefsArchiveDialog(
     onExportOrShare: (com.multiai.browser.data.local.ChatTranscriptEntity) -> Unit,
     onExportPdf: (com.multiai.browser.data.local.ChatTranscriptEntity) -> Unit,
     onExportImage: (com.multiai.browser.data.local.ChatTranscriptEntity) -> Unit,
+    onExportHtml: (com.multiai.browser.data.local.ChatTranscriptEntity) -> Unit,
+    onExportJson: (com.multiai.browser.data.local.ChatTranscriptEntity) -> Unit,
     onMerge: (com.multiai.browser.data.local.ChatTranscriptEntity, com.multiai.browser.data.local.ChatTranscriptEntity) -> Unit,
     onDelete: (com.multiai.browser.data.local.ChatTranscriptEntity) -> Unit,
     onDeleteSelected: (List<com.multiai.browser.data.local.ChatTranscriptEntity>) -> Unit,
@@ -2374,6 +2498,25 @@ private fun SavedBriefsArchiveDialog(
                         }
                     }
                 }
+
+                if (uiState.quickSendBarOpen) {
+                    QuickSendBar(
+                        prompt = uiState.quickSendPrompt,
+                        activeLabel = activeTab.customLabel,
+                        openTabCount = orderedTabs.size,
+                        isSending = uiState.isComparing || !uiState.compressionStatusMessage.isNullOrBlank(),
+                        onPromptChange = viewModel::setQuickSendPrompt,
+                        onSendActive = viewModel::sendQuickPromptToActiveTab,
+                        onSendCompare = viewModel::openCompareWithQuickPrompt,
+                        onSendBroadcastAll = viewModel::broadcastQuickPrompt,
+                        onOpenTemplates = { showPromptLibrary = true },
+                        onClose = viewModel::toggleQuickSendBar,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .imePadding()
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    )
+                }
             }
         },
         confirmButton = {
@@ -2415,6 +2558,8 @@ private fun SavedBriefsArchiveDialog(
         TranscriptReaderDialog(
             transcript = target,
             onCopyText = onCopyText,
+            onExportHtml = onExportHtml,
+            onExportJson = onExportJson,
             onDismiss = { readingTarget = null }
         )
     }
@@ -2487,6 +2632,25 @@ private fun SavedBriefsArchiveDialog(
                             }
                         }
                     }
+                }
+
+                if (uiState.quickSendBarOpen) {
+                    QuickSendBar(
+                        prompt = uiState.quickSendPrompt,
+                        activeLabel = activeTab.customLabel,
+                        openTabCount = orderedTabs.size,
+                        isSending = uiState.isComparing || !uiState.compressionStatusMessage.isNullOrBlank(),
+                        onPromptChange = viewModel::setQuickSendPrompt,
+                        onSendActive = viewModel::sendQuickPromptToActiveTab,
+                        onSendCompare = viewModel::openCompareWithQuickPrompt,
+                        onSendBroadcastAll = viewModel::broadcastQuickPrompt,
+                        onOpenTemplates = { showPromptLibrary = true },
+                        onClose = viewModel::toggleQuickSendBar,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .imePadding()
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    )
                 }
             },
             confirmButton = {
@@ -2670,6 +2834,25 @@ private fun SecondOpinionDialog(
                             label = { Text(tab.customLabel) }
                         )
                     }
+                }
+
+                if (uiState.quickSendBarOpen) {
+                    QuickSendBar(
+                        prompt = uiState.quickSendPrompt,
+                        activeLabel = activeTab.customLabel,
+                        openTabCount = orderedTabs.size,
+                        isSending = uiState.isComparing || !uiState.compressionStatusMessage.isNullOrBlank(),
+                        onPromptChange = viewModel::setQuickSendPrompt,
+                        onSendActive = viewModel::sendQuickPromptToActiveTab,
+                        onSendCompare = viewModel::openCompareWithQuickPrompt,
+                        onSendBroadcastAll = viewModel::broadcastQuickPrompt,
+                        onOpenTemplates = { showPromptLibrary = true },
+                        onClose = viewModel::toggleQuickSendBar,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .imePadding()
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    )
                 }
             }
         },

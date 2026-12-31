@@ -56,10 +56,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.multiai.browser.data.compare.CompareMetrics
 import com.multiai.browser.data.compare.CompareSession
 import com.multiai.browser.data.compare.CompareSide
 import com.multiai.browser.data.compare.CompareSideStatus
+import com.multiai.browser.data.compare.SavedCompareRecord
 import com.multiai.browser.data.settings.SavedPrompt
+import com.multiai.browser.ui.components.MarkdownMessageView
 import com.multiai.browser.ui.components.MenuBottomInset
 import com.multiai.browser.ui.components.PromptLibraryDialog
 import com.multiai.browser.ui.components.TtsSpeakerState
@@ -74,6 +77,7 @@ fun CompareDialog(
     providers: List<Pair<String, String>>,
     openProviderIds: List<String> = emptyList(),
     savedPrompts: List<SavedPrompt> = emptyList(),
+    compareHistory: List<SavedCompareRecord> = emptyList(),
     prompt: String,
     leftProviderId: String?,
     rightProviderId: String?,
@@ -88,6 +92,8 @@ fun CompareDialog(
     onCopyAnswer: (label: String, text: String) -> Unit = { _, _ -> },
     onJumpToTab: (String) -> Unit = {},
     onAskJudge: (String) -> Unit = {},
+    onRestoreHistory: (SavedCompareRecord) -> Unit = {},
+    onClearHistory: () -> Unit = {},
     aftercare: String,
     onStart: () -> Unit,
     onSaveDocument: () -> Unit,
@@ -97,6 +103,7 @@ fun CompareDialog(
     var searchTargetIsLeft by remember { mutableStateOf<Boolean?>(null) }
     var showPromptPicker by remember { mutableStateOf(false) }
     var showJudgePicker by remember { mutableStateOf(false) }
+    var showHistoryPicker by remember { mutableStateOf(false) }
 
     Dialog(
         onDismissRequest = {
@@ -130,6 +137,14 @@ fun CompareDialog(
                         fontWeight = FontWeight.SemiBold
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (compareHistory.isNotEmpty()) {
+                            TextButton(
+                                onClick = { showHistoryPicker = true },
+                                enabled = !isComparing
+                            ) {
+                                Text("History (${compareHistory.size})")
+                            }
+                        }
                         IconButton(
                             onClick = { showPromptPicker = true },
                             enabled = !isComparing
@@ -337,6 +352,39 @@ fun CompareDialog(
                 )
 
                 if (session != null) {
+                    val diff = remember(session) { CompareMetrics.summarize(session) }
+                    if (diff != null) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            tonalElevation = 1.dp,
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "Metrics · Word overlap ${diff.overlapPercent}%" +
+                                        (diff.fasterSide?.let {
+                                            " · $it faster by " + String.format(
+                                                java.util.Locale.US,
+                                                "%.1fs",
+                                                diff.fasterMarginMs / 1000.0
+                                            )
+                                        }.orEmpty()),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = "${session.left.providerLabel}: ${diff.left.words}w, ${diff.left.codeBlocks} code · " +
+                                        "${session.right.providerLabel}: ${diff.right.words}w, ${diff.right.codeBlocks} code",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
                     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                         if (maxWidth >= 580.dp) {
                             Row(
@@ -347,6 +395,9 @@ fun CompareDialog(
                                     side = session.left,
                                     tts = tts,
                                     onCopy = { onCopyAnswer(session.left.providerLabel, session.left.answer) },
+                                    onCopyCode = { lang, code ->
+                                        onCopyAnswer("${session.left.providerLabel} ($lang)", code)
+                                    },
                                     onJump = { onJumpToTab(session.left.tabId) },
                                     modifier = Modifier.weight(1f)
                                 )
@@ -354,6 +405,9 @@ fun CompareDialog(
                                     side = session.right,
                                     tts = tts,
                                     onCopy = { onCopyAnswer(session.right.providerLabel, session.right.answer) },
+                                    onCopyCode = { lang, code ->
+                                        onCopyAnswer("${session.right.providerLabel} ($lang)", code)
+                                    },
                                     onJump = { onJumpToTab(session.right.tabId) },
                                     modifier = Modifier.weight(1f)
                                 )
@@ -364,12 +418,18 @@ fun CompareDialog(
                                     side = session.left,
                                     tts = tts,
                                     onCopy = { onCopyAnswer(session.left.providerLabel, session.left.answer) },
+                                    onCopyCode = { lang, code ->
+                                        onCopyAnswer("${session.left.providerLabel} ($lang)", code)
+                                    },
                                     onJump = { onJumpToTab(session.left.tabId) }
                                 )
                                 CompareSideCard(
                                     side = session.right,
                                     tts = tts,
                                     onCopy = { onCopyAnswer(session.right.providerLabel, session.right.answer) },
+                                    onCopyCode = { lang, code ->
+                                        onCopyAnswer("${session.right.providerLabel} ($lang)", code)
+                                    },
                                     onJump = { onJumpToTab(session.right.tabId) }
                                 )
                             }
@@ -415,6 +475,61 @@ fun CompareDialog(
             savedPrompts = savedPrompts,
             onInsert = { chosen ->
                 onPromptChange(chosen.text)
+            }
+        )
+    }
+
+    if (showHistoryPicker) {
+        AlertDialog(
+            onDismissRequest = { showHistoryPicker = false },
+            title = { Text("Compare history (${compareHistory.size})") },
+            text = {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(compareHistory, key = { it.id }) { item ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            tonalElevation = 2.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onRestoreHistory(item)
+                                    showHistoryPicker = false
+                                }
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "${item.session.left.providerLabel} vs ${item.session.right.providerLabel}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = item.session.prompt,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    onClearHistory()
+                    showHistoryPicker = false
+                }) { Text("Clear") }
+            },
+            confirmButton = {
+                TextButton(onClick = { showHistoryPicker = false }) { Text("Close") }
             }
         )
     }
@@ -575,6 +690,7 @@ private fun CompareSideCard(
     side: CompareSide,
     tts: TtsSpeakerState,
     onCopy: () -> Unit,
+    onCopyCode: (language: String, code: String) -> Unit,
     onJump: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -672,9 +788,9 @@ private fun CompareSideCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                CompareSideStatus.ANSWERED -> Text(
+                CompareSideStatus.ANSWERED -> MarkdownMessageView(
                     text = side.answer,
-                    style = MaterialTheme.typography.bodyMedium
+                    onCopyCode = onCopyCode
                 )
                 CompareSideStatus.FAILED -> Text(
                     text = "Failed: " + side.failureReason,
