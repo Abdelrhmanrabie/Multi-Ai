@@ -961,6 +961,9 @@ class WebViewPool(
     fun getBlockedTrackerHosts(tabId: String): Set<String> =
         blockedHostsByTab[tabId]?.toSet() ?: emptySet()
 
+    fun totalBlockedTrackersCount(): Int =
+        blockedHostsByTab.values.sumOf { it.size }
+
     suspend fun destroyTab(tabId: String) {
         if (activeSlotId == tabId) {
             activeSlotId = null

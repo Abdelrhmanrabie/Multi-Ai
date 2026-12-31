@@ -107,6 +107,12 @@ class CompareHistoryStore(context: Context) {
         prefs.edit().remove(KEY_HISTORY).apply()
     }
 
+    fun replaceAll(records: List<SavedCompareRecord>): List<SavedCompareRecord> {
+        val limited = records.take(CompareHistoryCodec.MAX_ENTRIES)
+        prefs.edit().putString(KEY_HISTORY, CompareHistoryCodec.encode(limited)).apply()
+        return limited
+    }
+
     companion object {
         const val FILE_NAME = "compare_history"
         const val KEY_HISTORY = "records"

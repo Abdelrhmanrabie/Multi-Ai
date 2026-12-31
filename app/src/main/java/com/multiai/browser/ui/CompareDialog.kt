@@ -87,6 +87,7 @@ fun CompareDialog(
     compareHistory: List<SavedCompareRecord> = emptyList(),
     activePersona: SystemPersona? = null,
     appLanguage: AppLanguage = AppLanguage.ENGLISH,
+    blindMode: Boolean = false,
     votedOutcome: ArenaOutcome? = null,
     prompt: String,
     leftProviderId: String?,
@@ -98,6 +99,7 @@ fun CompareDialog(
     onSelectLeft: (String) -> Unit,
     onSelectRight: (String) -> Unit,
     onToggleStartFresh: (Boolean) -> Unit = {},
+    onToggleBlindMode: (Boolean) -> Unit = {},
     onSwapSides: () -> Unit = {},
     onCyclePersona: () -> Unit = {},
     onOpenPersonaPicker: () -> Unit = {},
@@ -342,6 +344,20 @@ fun CompareDialog(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         AssistChip(
+                            onClick = { onToggleBlindMode(!blindMode) },
+                            enabled = !isComparing,
+                            label = {
+                                Text(
+                                    AppStrings.tr(
+                                        appLanguage,
+                                        if (blindMode) "Blind Arena: ON" else "Blind Arena: OFF",
+                                        if (blindMode) "تصويت أعمى: مفعل" else "تصويت أعمى: متوقف"
+                                    ),
+                                    maxLines = 1
+                                )
+                            }
+                        )
+                        AssistChip(
                             onClick = onOpenPersonaPicker,
                             enabled = !isComparing,
                             leadingIcon = {
@@ -412,11 +428,19 @@ fun CompareDialog(
                         }
                     }
 
+                    val hideIdentity = blindMode && session != null && votedOutcome == null
+                    val leftDisplayLabel = if (hideIdentity) "Model A" else session?.left?.providerLabel.orEmpty()
+                    val rightDisplayLabel = if (hideIdentity) "Model B" else session?.right?.providerLabel.orEmpty()
+
                     val canJudge = session != null &&
                         !isComparing &&
+                        !hideIdentity &&
                         session.left.status == CompareSideStatus.ANSWERED &&
                         session.right.status == CompareSideStatus.ANSWERED
-                    if (canJudge) {
+                    if (session != null && !isComparing &&
+                        session.left.status == CompareSideStatus.ANSWERED &&
+                        session.right.status == CompareSideStatus.ANSWERED
+                    ) {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -434,7 +458,7 @@ fun CompareDialog(
                                             )
                                         }
                                     } else null,
-                                    label = { Text("${session!!.left.providerLabel} wins", maxLines = 1) },
+                                    label = { Text("$leftDisplayLabel wins", maxLines = 1) },
                                     modifier = Modifier.weight(1f)
                                 )
                                 AssistChip(
@@ -463,27 +487,31 @@ fun CompareDialog(
                                             )
                                         }
                                     } else null,
-                                    label = { Text("${session!!.right.providerLabel} wins", maxLines = 1) },
+                                    label = { Text("$rightDisplayLabel wins", maxLines = 1) },
                                     modifier = Modifier.weight(1f)
                                 )
                             }
-                            OutlinedButton(
-                                onClick = { showJudgePicker = true },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Gavel,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.size(6.dp))
-                                Text("Ask a 3rd AI to judge & synthesize")
+                            if (canJudge) {
+                                OutlinedButton(
+                                    onClick = { showJudgePicker = true },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Gavel,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.size(6.dp))
+                                    Text("Ask a 3rd AI to judge & synthesize")
+                                }
                             }
                         }
                     }
 
                 Text(
-                    text = aftercare,
+                    text = if (hideIdentity) {
+                        "Blind mode active: vote for Model A, Model B, or Tie to reveal which AI answered each side."
+                    } else aftercare,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -501,9 +529,14 @@ fun CompareDialog(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
+                                val fasterShown = when (diff.fasterSide) {
+                                    session.left.providerLabel -> leftDisplayLabel
+                                    session.right.providerLabel -> rightDisplayLabel
+                                    else -> diff.fasterSide
+                                }
                                 Text(
                                     text = "Metrics · Word overlap ${diff.overlapPercent}%" +
-                                        (diff.fasterSide?.let {
+                                        (fasterShown?.let {
                                             " · $it faster by " + String.format(
                                                 java.util.Locale.US,
                                                 "%.1fs",
@@ -514,16 +547,16 @@ fun CompareDialog(
                                     fontWeight = FontWeight.Medium
                                 )
                                 Text(
-                                    text = "${session.left.providerLabel}: ${diff.left.words}w, ${diff.left.codeBlocks} code · " +
-                                        "${session.right.providerLabel}: ${diff.right.words}w, ${diff.right.codeBlocks} code",
+                                    text = "$leftDisplayLabel: ${diff.left.words}w, ${diff.left.codeBlocks} code · " +
+                                        "$rightDisplayLabel: ${diff.right.words}w, ${diff.right.codeBlocks} code",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 if (diff.leftUniqueTerms.isNotEmpty() || diff.rightUniqueTerms.isNotEmpty()) {
                                     Text(
-                                        text = "Distinct terms · ${session.left.providerLabel}: " +
+                                        text = "Distinct terms · $leftDisplayLabel: " +
                                             diff.leftUniqueTerms.joinToString(", ").ifBlank { "—" } +
-                                            " | ${session.right.providerLabel}: " +
+                                            " | $rightDisplayLabel: " +
                                             diff.rightUniqueTerms.joinToString(", ").ifBlank { "—" },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.primary
@@ -532,6 +565,12 @@ fun CompareDialog(
                             }
                         }
                     }
+                    val shownLeft = if (hideIdentity) {
+                        session.left.copy(providerLabel = "Model A", modelLabel = "blind mode", tabId = "")
+                    } else session.left
+                    val shownRight = if (hideIdentity) {
+                        session.right.copy(providerLabel = "Model B", modelLabel = "blind mode", tabId = "")
+                    } else session.right
                     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                         if (maxWidth >= 580.dp) {
                             Row(
@@ -539,45 +578,45 @@ fun CompareDialog(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 CompareSideCard(
-                                    side = session.left,
+                                    side = shownLeft,
                                     tts = tts,
-                                    onCopy = { onCopyAnswer(session.left.providerLabel, session.left.answer) },
+                                    onCopy = { onCopyAnswer(shownLeft.providerLabel, shownLeft.answer) },
                                     onCopyCode = { lang, code ->
-                                        onCopyAnswer("${session.left.providerLabel} ($lang)", code)
+                                        onCopyAnswer("${shownLeft.providerLabel} ($lang)", code)
                                     },
-                                    onJump = { onJumpToTab(session.left.tabId) },
+                                    onJump = { onJumpToTab(shownLeft.tabId) },
                                     modifier = Modifier.weight(1f)
                                 )
                                 CompareSideCard(
-                                    side = session.right,
+                                    side = shownRight,
                                     tts = tts,
-                                    onCopy = { onCopyAnswer(session.right.providerLabel, session.right.answer) },
+                                    onCopy = { onCopyAnswer(shownRight.providerLabel, shownRight.answer) },
                                     onCopyCode = { lang, code ->
-                                        onCopyAnswer("${session.right.providerLabel} ($lang)", code)
+                                        onCopyAnswer("${shownRight.providerLabel} ($lang)", code)
                                     },
-                                    onJump = { onJumpToTab(session.right.tabId) },
+                                    onJump = { onJumpToTab(shownRight.tabId) },
                                     modifier = Modifier.weight(1f)
                                 )
                             }
                         } else {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 CompareSideCard(
-                                    side = session.left,
+                                    side = shownLeft,
                                     tts = tts,
-                                    onCopy = { onCopyAnswer(session.left.providerLabel, session.left.answer) },
+                                    onCopy = { onCopyAnswer(shownLeft.providerLabel, shownLeft.answer) },
                                     onCopyCode = { lang, code ->
-                                        onCopyAnswer("${session.left.providerLabel} ($lang)", code)
+                                        onCopyAnswer("${shownLeft.providerLabel} ($lang)", code)
                                     },
-                                    onJump = { onJumpToTab(session.left.tabId) }
+                                    onJump = { onJumpToTab(shownLeft.tabId) }
                                 )
                                 CompareSideCard(
-                                    side = session.right,
+                                    side = shownRight,
                                     tts = tts,
-                                    onCopy = { onCopyAnswer(session.right.providerLabel, session.right.answer) },
+                                    onCopy = { onCopyAnswer(shownRight.providerLabel, shownRight.answer) },
                                     onCopyCode = { lang, code ->
-                                        onCopyAnswer("${session.right.providerLabel} ($lang)", code)
+                                        onCopyAnswer("${shownRight.providerLabel} ($lang)", code)
                                     },
-                                    onJump = { onJumpToTab(session.right.tabId) }
+                                    onJump = { onJumpToTab(shownRight.tabId) }
                                 )
                             }
                         }

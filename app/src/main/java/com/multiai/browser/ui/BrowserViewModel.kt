@@ -175,6 +175,9 @@ import com.multiai.browser.data.settings.ConversationBookmark
 import com.multiai.browser.data.settings.ConversationBookmarkStore
 import com.multiai.browser.data.settings.PromptQueueStore
 import com.multiai.browser.data.settings.SystemPersona
+import com.multiai.browser.data.settings.UrlPrivacyCleaner
+import com.multiai.browser.data.settings.WorkspaceDataBackupCodec
+import com.multiai.browser.data.settings.WorkspaceDataSnapshot
 import com.multiai.browser.data.settings.SystemPersonaStore
 import com.multiai.browser.data.settings.SystemPersonas
 import com.multiai.browser.scraper.LivePageOutline
@@ -1003,6 +1006,20 @@ class BrowserViewModel(application: Application) :
         if (persistedQueue.isNotEmpty()) {
             _uiState.update { it.copy(promptQueue = persistedQueue) }
         }
+        viewModelScope.launch(Dispatchers.IO) {
+            pruneOldExportCacheFiles(getApplication<Application>().cacheDir)
+        }
+    }
+
+    private fun pruneOldExportCacheFiles(cacheDir: File) {
+        val exportsDir = File(cacheDir, "exports")
+        if (!exportsDir.isDirectory) return
+        val cutoff = System.currentTimeMillis() - 7L * 24L * 60L * 60L * 1000L
+        exportsDir.listFiles()?.forEach { file ->
+            if (file.isFile && file.lastModified() in 1 until cutoff) {
+                runCatching { file.delete() }
+            }
+        }
     }
 
     @Volatile
@@ -1488,6 +1505,103 @@ class BrowserViewModel(application: Application) :
         _displaySettings.value = _displaySettings.value.copy(dynamicColorEnabled = enabled)
     }
 
+    fun setPrivacyHideRecentsEnabled(enabled: Boolean) {
+        if (enabled == _displaySettings.value.privacyHideRecentsEnabled) return
+        displayPreferences.setPrivacyHideRecentsEnabled(enabled)
+        _displaySettings.value = _displaySettings.value.copy(privacyHideRecentsEnabled = enabled)
+    }
+
+    fun setPrivacyScreenLockEnabled(enabled: Boolean) {
+        if (enabled == _displaySettings.value.privacyScreenLockEnabled) return
+        displayPreferences.setPrivacyScreenLockEnabled(enabled)
+        _displaySettings.value = _displaySettings.value.copy(privacyScreenLockEnabled = enabled)
+    }
+
+    fun setCompareBlindMode(blind: Boolean) {
+        _uiState.update { it.copy(compareBlindMode = blind) }
+    }
+
+    fun receiveExternalPromptText(rawText: String) {
+        val cleaned = rawText.trim()
+        if (cleaned.isEmpty()) return
+        _uiState.update { state ->
+            val defaults = if (state.quickSendSelectedTabIds.isEmpty()) {
+                state.orderedTabs.filter { it.provider.id.isNotBlank() }.map { it.tabId }.toSet()
+            } else {
+                state.quickSendSelectedTabIds
+            }
+            state.copy(
+                isSettingsOpen = false,
+                showCompareDialog = false,
+                quickSendBarOpen = true,
+                quickSendPrompt = cleaned,
+                quickSendSelectedTabIds = defaults
+            )
+        }
+    }
+
+    fun openQuickSendBarFromShortcut() {
+        _uiState.update { state ->
+            val defaults = if (state.quickSendSelectedTabIds.isEmpty()) {
+                state.orderedTabs.filter { it.provider.id.isNotBlank() }.map { it.tabId }.toSet()
+            } else {
+                state.quickSendSelectedTabIds
+            }
+            state.copy(
+                isSettingsOpen = false,
+                quickSendBarOpen = true,
+                quickSendSelectedTabIds = defaults
+            )
+        }
+    }
+
+    fun buildWorkspaceJsonBackup(): String = WorkspaceDataBackupCodec.encode(
+        WorkspaceDataSnapshot(
+            bookmarks = _bookmarks.value,
+            savedPrompts = _savedPrompts.value,
+            compareHistory = _compareHistory.value,
+            arenaVotes = arenaStatsStore.loadVotes(),
+            promptQueue = _uiState.value.promptQueue,
+            appLanguage = _displaySettings.value.appLanguage,
+            dynamicColorEnabled = _displaySettings.value.dynamicColorEnabled,
+            privacyHideRecentsEnabled = _displaySettings.value.privacyHideRecentsEnabled,
+            privacyScreenLockEnabled = _displaySettings.value.privacyScreenLockEnabled,
+            selectedPersonaId = _activePersona.value.id,
+            customPersonaInstruction = _customPersonaInstruction.value
+        )
+    )
+
+    fun restoreWorkspaceJsonBackup(rawJson: String): String {
+        val snapshot = WorkspaceDataBackupCodec.decode(rawJson)
+            ?: return "Invalid workspace JSON backup file."
+        _bookmarks.value = bookmarkStore.replaceAll(snapshot.bookmarks)
+        saveSavedPrompts(snapshot.savedPrompts)
+        _compareHistory.value = compareHistoryStore.replaceAll(snapshot.compareHistory)
+        val votes = arenaStatsStore.replaceAll(snapshot.arenaVotes)
+        _arenaStandings.value = ArenaStatsCodec.computeStandings(votes)
+        _arenaTotalVotes.value = votes.size
+        promptQueueStore.save(snapshot.promptQueue)
+        displayPreferences.setAppLanguage(snapshot.appLanguage)
+        displayPreferences.setDynamicColorEnabled(snapshot.dynamicColorEnabled)
+        displayPreferences.setPrivacyHideRecentsEnabled(snapshot.privacyHideRecentsEnabled)
+        displayPreferences.setPrivacyScreenLockEnabled(snapshot.privacyScreenLockEnabled)
+        personaStore.setCustomInstruction(snapshot.customPersonaInstruction)
+        personaStore.setSelectedId(snapshot.selectedPersonaId)
+        _customPersonaInstruction.value = snapshot.customPersonaInstruction
+        _activePersona.value = SystemPersonas.resolve(
+            snapshot.selectedPersonaId,
+            snapshot.customPersonaInstruction
+        )
+        _displaySettings.value = _displaySettings.value.copy(
+            appLanguage = snapshot.appLanguage,
+            dynamicColorEnabled = snapshot.dynamicColorEnabled,
+            privacyHideRecentsEnabled = snapshot.privacyHideRecentsEnabled,
+            privacyScreenLockEnabled = snapshot.privacyScreenLockEnabled
+        )
+        _uiState.update { it.copy(promptQueue = snapshot.promptQueue) }
+        return "Workspace restored: ${snapshot.bookmarks.size} bookmarks, ${snapshot.savedPrompts.size} prompts, ${snapshot.compareHistory.size} compares, ${votes.size} Arena votes."
+    }
+
     // ── Split-Screen Dual WebView ────────────────────────────────────────────
 
     fun toggleSplitView() {
@@ -1569,11 +1683,12 @@ class BrowserViewModel(application: Application) :
 
     fun bookmarkActiveChat() {
         val tab = _uiState.value.activeTab
-        val url = (webViewPool.getTabUrl(tab.tabId) ?: tab.currentUrl).trim()
-        if (url.isBlank() || url == "about:blank") {
+        val rawUrl = (webViewPool.getTabUrl(tab.tabId) ?: tab.currentUrl).trim()
+        if (rawUrl.isBlank() || rawUrl == "about:blank") {
             _snackbarEvents.tryEmit("Load a conversation page before bookmarking.")
             return
         }
+        val url = UrlPrivacyCleaner.stripTrackers(rawUrl)
         val entry = ConversationBookmark(
             id = "bm_${System.currentTimeMillis()}",
             providerId = tab.provider.id,
@@ -3739,11 +3854,12 @@ class BrowserViewModel(application: Application) :
     }
 
     fun copyActiveChatUrl() {
-        val activeUrl = _uiState.value.activeTab.currentUrl
+        val rawUrl = webViewPool.getTabUrl(_uiState.value.activeTabId) ?: _uiState.value.activeTab.currentUrl
+        val activeUrl = UrlPrivacyCleaner.stripTrackers(rawUrl)
         val app = getApplication<Application>()
         val clipboard = app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("AI Chat URL", activeUrl))
-        _snackbarEvents.tryEmit("Copied chat URL")
+        _snackbarEvents.tryEmit("Copied clean chat URL")
     }
 
     fun openActiveChatInExternalBrowser() {

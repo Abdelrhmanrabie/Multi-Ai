@@ -99,6 +99,12 @@ class ConversationBookmarkStore(context: Context) {
         prefs.edit().remove(KEY_BOOKMARKS).apply()
     }
 
+    fun replaceAll(items: List<ConversationBookmark>): List<ConversationBookmark> {
+        val limited = items.take(BookmarkCodec.MAX_BOOKMARKS)
+        prefs.edit().putString(KEY_BOOKMARKS, BookmarkCodec.encode(limited)).apply()
+        return limited
+    }
+
     companion object {
         const val FILE_NAME = "conversation_bookmarks"
         const val KEY_BOOKMARKS = "bookmarks"

@@ -1,3 +1,12 @@
 <resources>
     <string name="app_name">متصفح الذكاء المتعدد</string>
+    <string name="action_ask_multiai">اسأل Multi-AI</string>
+    <string name="shortcut_quick_send_short">إرسال سريع</string>
+    <string name="shortcut_quick_send_long">فتح شريط الإرسال السريع</string>
+    <string name="shortcut_compare_short">مقارنة نموذجين</string>
+    <string name="shortcut_compare_long">مقارنة نموذجي ذكاء اصطناعي</string>
+    <string name="shortcut_queue_short">طابور الأوامر</string>
+    <string name="shortcut_queue_long">تشغيل طابور الأوامر</string>
+    <string name="shortcut_bookmarks_short">الروابط</string>
+    <string name="shortcut_bookmarks_long">الروابط المحفوظة</string>
 </resources>

@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="quick_send"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_quick_send_short"
+        android:shortcutLongLabel="@string/shortcut_quick_send_long">
+        <intent
+            android:action="com.multiai.browser.SHORTCUT_QUICK_SEND"
+            android:targetPackage="com.multiai.browser"
+            android:targetClass="com.multiai.browser.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="compare"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_compare_short"
+        android:shortcutLongLabel="@string/shortcut_compare_long">
+        <intent
+            android:action="com.multiai.browser.SHORTCUT_COMPARE"
+            android:targetPackage="com.multiai.browser"
+            android:targetClass="com.multiai.browser.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="queue"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_queue_short"
+        android:shortcutLongLabel="@string/shortcut_queue_long">
+        <intent
+            android:action="com.multiai.browser.SHORTCUT_QUEUE"
+            android:targetPackage="com.multiai.browser"
+            android:targetClass="com.multiai.browser.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="bookmarks"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_bookmarks_short"
+        android:shortcutLongLabel="@string/shortcut_bookmarks_long">
+        <intent
+            android:action="com.multiai.browser.SHORTCUT_BOOKMARKS"
+            android:targetPackage="com.multiai.browser"
+            android:targetClass="com.multiai.browser.MainActivity" />
+    </shortcut>
+</shortcuts>

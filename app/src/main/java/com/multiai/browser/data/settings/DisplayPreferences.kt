@@ -18,7 +18,9 @@ data class DisplaySettings(
     val textZoomPercent: Int = WebViewPool.DEFAULT_TEXT_ZOOM_PERCENT,
     val maxActiveWebViews: Int = WebViewPool.MAX_ACTIVE_WEBVIEWS,
     val appLanguage: AppLanguage = AppLanguage.ENGLISH,
-    val dynamicColorEnabled: Boolean = true
+    val dynamicColorEnabled: Boolean = true,
+    val privacyHideRecentsEnabled: Boolean = false,
+    val privacyScreenLockEnabled: Boolean = false
 ) {
     companion object {
         /** What the settings row offers: the sizes a page is readable at on a phone, 100 being the page's own. */
@@ -70,7 +72,9 @@ class DisplayPreferences(context: Context) {
             prefs.getInt(KEY_MAX_ACTIVE, WebViewPool.MAX_ACTIVE_WEBVIEWS)
         ),
         appLanguage = AppLanguage.fromCode(prefs.getString(KEY_LANGUAGE, AppLanguage.ENGLISH.code)),
-        dynamicColorEnabled = prefs.getBoolean(KEY_DYNAMIC_COLOR, true)
+        dynamicColorEnabled = prefs.getBoolean(KEY_DYNAMIC_COLOR, true),
+        privacyHideRecentsEnabled = prefs.getBoolean(KEY_HIDE_RECENTS, false),
+        privacyScreenLockEnabled = prefs.getBoolean(KEY_SCREEN_LOCK, false)
     )
 
     fun setTextZoomPercent(percent: Int) {
@@ -89,11 +93,21 @@ class DisplayPreferences(context: Context) {
         prefs.edit().putBoolean(KEY_DYNAMIC_COLOR, enabled).apply()
     }
 
+    fun setPrivacyHideRecentsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_HIDE_RECENTS, enabled).apply()
+    }
+
+    fun setPrivacyScreenLockEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SCREEN_LOCK, enabled).apply()
+    }
+
     companion object {
         const val FILE_NAME = "display_prefs"
         const val KEY_TEXT_ZOOM = "web_text_zoom_percent"
         const val KEY_MAX_ACTIVE = "max_active_webviews"
         const val KEY_LANGUAGE = "app_language"
         const val KEY_DYNAMIC_COLOR = "dynamic_color_enabled"
+        const val KEY_HIDE_RECENTS = "privacy_hide_recents"
+        const val KEY_SCREEN_LOCK = "privacy_screen_lock"
     }
 }

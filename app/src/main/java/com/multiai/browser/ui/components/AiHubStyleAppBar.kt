@@ -117,6 +117,8 @@ fun AiHubStyleAppBar(
     appLanguage: AppLanguage = AppLanguage.ENGLISH,
     onMenu: () -> Unit,
     onOpenActiveServices: () -> Unit,
+    onQuickSend: () -> Unit = {},
+    onQuickCompare: () -> Unit = {},
     onAction: (ShellMenuEntry) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -140,6 +142,28 @@ fun AiHubStyleAppBar(
                 }
             },
             actions = {
+                IconButton(
+                    onClick = onQuickSend,
+                    modifier = Modifier.size(40.dp).clip(CircleShape)
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.Send,
+                        contentDescription = "Quick send bar",
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                IconButton(
+                    onClick = onQuickCompare,
+                    modifier = Modifier.size(40.dp).clip(CircleShape)
+                ) {
+                    Icon(
+                        Icons.Rounded.SwapHoriz,
+                        contentDescription = "Compare two tabs",
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
                 BadgedBox(
                     badge = {
                         if (openTabCount > 0) {

@@ -28,7 +28,8 @@ data class SessionDashboardStats(
     val compareRuns: Int,
     val arenaVotes: Int,
     val bookmarks: Int,
-    val queuedPrompts: Int
+    val queuedPrompts: Int,
+    val blockedTrackers: Int = 0
 )
 
 /**
@@ -72,6 +73,10 @@ fun SessionDashboardDialog(
                 DashboardMetricRow(
                     label = AppStrings.tr(appLanguage, "Pinned chat links", "الروابط المحفوظة"),
                     value = stats.bookmarks.toString()
+                )
+                DashboardMetricRow(
+                    label = AppStrings.tr(appLanguage, "Blocked ad/trackers", "المتعقبات المحجوبة"),
+                    value = stats.blockedTrackers.toString()
                 )
 
                 Row(

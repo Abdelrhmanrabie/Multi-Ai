@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -50,6 +51,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -69,6 +71,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import android.widget.Toast
+import com.multiai.browser.data.settings.AppLanguage
+import com.multiai.browser.data.settings.AppStrings
 import com.multiai.browser.data.settings.CompressionSettings
 import com.multiai.browser.data.settings.DisplaySettings
 import com.multiai.browser.data.settings.SettingsBackupCodec
@@ -122,6 +126,10 @@ fun SettingsScreen(
     onChangeAppLanguage: (com.multiai.browser.data.settings.AppLanguage) -> Unit = {},
     dynamicColorEnabled: Boolean = true,
     onToggleDynamicColor: (Boolean) -> Unit = {},
+    privacyHideRecentsEnabled: Boolean = false,
+    onTogglePrivacyHideRecents: (Boolean) -> Unit = {},
+    privacyScreenLockEnabled: Boolean = false,
+    onTogglePrivacyScreenLock: (Boolean) -> Unit = {},
     googleUaSpoofEnabled: Boolean = true,
     onToggleGoogleUaSpoof: (Boolean) -> Unit = {},
     autoScrollCaptureEnabled: Boolean = true,
@@ -172,6 +180,8 @@ fun SettingsScreen(
     /** r275: the backup document to write, and the reader that applies one. Both return a sentence for the user. */
     onBuildSettingsBackup: () -> String = { "" },
     onRestoreSettingsBackup: (String) -> String = { "" },
+    onBuildWorkspaceJsonBackup: () -> String = { "{}" },
+    onRestoreWorkspaceJsonBackup: (String) -> String = { "" },
     isDiagnosticRecording: Boolean = false,
     onStartDiagnosticRecording: () -> Unit = {},
     onStopDiagnosticRecording: () -> Unit = {},
@@ -415,6 +425,32 @@ fun SettingsScreen(
             }
         }
     }
+    val workspaceExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            val json = onBuildWorkspaceJsonBackup()
+            val written = runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+            }.isSuccess
+            Toast.makeText(
+                context,
+                if (written) "Workspace JSON backup saved." else "Could not write workspace JSON.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+    val workspaceImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val json = runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }.getOrNull()
+            val msg = if (json == null) "Could not read workspace JSON." else onRestoreWorkspaceJsonBackup(json)
+            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+        }
+    }
 
     BackHandler(onBack = onNavigateBack)
 
@@ -426,12 +462,16 @@ fun SettingsScreen(
                 title = {
                     Column {
                         Text(
-                            text = "Settings",
+                            text = AppStrings.tr(appLanguage, "Settings", "الإعدادات"),
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "How chats are summarized, captured and sent",
+                            text = AppStrings.tr(
+                                appLanguage,
+                                "Workspace, privacy, appearance & models",
+                                "الواجهة، الخصوصية، المظهر وإعدادات النماذج"
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -444,7 +484,13 @@ fun SettingsScreen(
                             contentDescription = "Back to browser"
                         )
                     }
-                }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface,
+                    navigationIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             )
         },
     ) { innerPadding ->
@@ -482,8 +528,8 @@ fun SettingsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { onOpenProviderManage() },
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surfaceContainer
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow
             ) {
                 Row(
                     modifier = Modifier
@@ -493,17 +539,22 @@ fun SettingsScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Manage AI services",
-                            style = MaterialTheme.typography.titleMedium
+                            text = AppStrings.tr(appLanguage, "Manage AI services", "إدارة خدمات الذكاء الاصطناعي"),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Medium
                         )
                         Text(
-                            text = "Switch services off, or put them in your order.",
+                            text = AppStrings.tr(
+                                appLanguage,
+                                "Switch services off, or put them in your order.",
+                                "تفعيل أو إيقاف المزودين وتغيير ترتيبهم في القائمة."
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Text(
-                        text = "Manage",
+                        text = AppStrings.tr(appLanguage, "Manage", "إدارة"),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -514,6 +565,7 @@ fun SettingsScreen(
                 group = SettingsCatalog.group(SettingsGroupId.HANDOFF),
                 stateLine = SettingsCatalog.stateLine(SettingsGroupId.HANDOFF, groupState),
                 expanded = SettingsGroupId.HANDOFF.storageId in openGroups,
+                appLanguage = appLanguage,
                 onToggle = { toggleGroup(SettingsGroupId.HANDOFF) }
             )
             if (SettingsGroupId.HANDOFF.storageId in openGroups) {
@@ -972,6 +1024,7 @@ fun SettingsScreen(
                 group = SettingsCatalog.group(SettingsGroupId.CAPTURE),
                 stateLine = SettingsCatalog.stateLine(SettingsGroupId.CAPTURE, groupState),
                 expanded = SettingsGroupId.CAPTURE.storageId in openGroups,
+                appLanguage = appLanguage,
                 onToggle = { toggleGroup(SettingsGroupId.CAPTURE) }
             )
             if (SettingsGroupId.CAPTURE.storageId in openGroups) {
@@ -1037,6 +1090,7 @@ fun SettingsScreen(
                 group = SettingsCatalog.group(SettingsGroupId.SENDING),
                 stateLine = SettingsCatalog.stateLine(SettingsGroupId.SENDING, groupState),
                 expanded = SettingsGroupId.SENDING.storageId in openGroups,
+                appLanguage = appLanguage,
                 onToggle = { toggleGroup(SettingsGroupId.SENDING) }
             )
             if (SettingsGroupId.SENDING.storageId in openGroups) {
@@ -1214,6 +1268,7 @@ fun SettingsScreen(
                 group = SettingsCatalog.group(SettingsGroupId.SPENDING),
                 stateLine = SettingsCatalog.stateLine(SettingsGroupId.SPENDING, groupState),
                 expanded = SettingsGroupId.SPENDING.storageId in openGroups,
+                appLanguage = appLanguage,
                 onToggle = { toggleGroup(SettingsGroupId.SPENDING) }
             )
             if (SettingsGroupId.SPENDING.storageId in openGroups) {
@@ -1266,6 +1321,7 @@ fun SettingsScreen(
                 group = SettingsCatalog.group(SettingsGroupId.TOOLS),
                 stateLine = SettingsCatalog.stateLine(SettingsGroupId.TOOLS, groupState),
                 expanded = SettingsGroupId.TOOLS.storageId in openGroups,
+                appLanguage = appLanguage,
                 onToggle = { toggleGroup(SettingsGroupId.TOOLS) }
             )
             if (SettingsGroupId.TOOLS.storageId in openGroups) {
@@ -1489,6 +1545,7 @@ fun SettingsScreen(
                 group = SettingsCatalog.group(SettingsGroupId.MEMORY),
                 stateLine = SettingsCatalog.stateLine(SettingsGroupId.MEMORY, groupState),
                 expanded = SettingsGroupId.MEMORY.storageId in openGroups,
+                appLanguage = appLanguage,
                 onToggle = { toggleGroup(SettingsGroupId.MEMORY) }
             )
             if (SettingsGroupId.MEMORY.storageId in openGroups) {
@@ -1563,95 +1620,71 @@ fun SettingsScreen(
                 group = SettingsCatalog.group(SettingsGroupId.APPEARANCE),
                 stateLine = SettingsCatalog.stateLine(SettingsGroupId.APPEARANCE, groupState),
                 expanded = SettingsGroupId.APPEARANCE.storageId in openGroups,
+                appLanguage = appLanguage,
                 onToggle = { toggleGroup(SettingsGroupId.APPEARANCE) }
             )
             if (SettingsGroupId.APPEARANCE.storageId in openGroups) {
 
             SettingsCard {
                 SettingsChoiceRow(
-                    title = "Language",
-                    description = "App interface language and RTL layout.",
-                    options = com.multiai.browser.data.settings.AppLanguage.values().map { it.label },
-                    selectedIndex = com.multiai.browser.data.settings.AppLanguage.values()
+                    title = AppStrings.tr(appLanguage, "Language", "اللغة / Language"),
+                    description = AppStrings.tr(
+                        appLanguage,
+                        "App interface language and RTL layout.",
+                        "لغة واجهة التطبيق واتجاه العرض من اليمين لليسار."
+                    ),
+                    options = AppLanguage.values().map { it.label },
+                    selectedIndex = AppLanguage.values()
                         .indexOf(appLanguage)
                         .coerceAtLeast(0),
                     onSelect = { index ->
-                        onChangeAppLanguage(com.multiai.browser.data.settings.AppLanguage.values()[index])
+                        onChangeAppLanguage(AppLanguage.values()[index])
                     }
                 )
-            }
-
-            Surface(
-                shape = MaterialTheme.shapes.large,
-                tonalElevation = 2.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+                SettingsChoiceRow(
+                    title = AppStrings.tr(appLanguage, "Page text size", "حجم خط الصفحات"),
+                    description = AppStrings.tr(
+                        appLanguage,
+                        "How large a page's own text is drawn, on every service.",
+                        "نسبة تكبير النصوص داخل صفحات المواقع المفتوحة."
+                    ),
+                    options = DisplaySettings.TEXT_ZOOM_CHOICES.map { "$it%" },
+                    selectedIndex = DisplaySettings.textZoomIndex(webTextZoomPercent),
+                    onSelect = { index -> onChangeWebTextZoom(DisplaySettings.TEXT_ZOOM_CHOICES[index]) }
+                )
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+                SettingsRow(
+                    title = AppStrings.tr(appLanguage, "Dynamic Colors (Material You)", "الألوان الديناميكية (Material You)"),
+                    description = AppStrings.tr(
+                        appLanguage,
+                        "Adapt app accent palette from your Android wallpaper on Android 12+.",
+                        "تكييف ألوان التطبيق تلقائياً مع خلفية الهاتف."
+                    )
                 ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            text = "Dynamic Colors (Material You)",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "Adapt app accent palette from your Android wallpaper on Android 12+.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
                     Switch(
                         checked = dynamicColorEnabled,
                         onCheckedChange = onToggleDynamicColor
                     )
                 }
-            }
-
-            SettingsCard {
-                SettingsChoiceRow(
-                    title = "Page text size",
-                    description = "How large a page's own text is drawn, on every service.",
-                    options = DisplaySettings.TEXT_ZOOM_CHOICES.map { "$it%" },
-                    selectedIndex = DisplaySettings.textZoomIndex(webTextZoomPercent),
-                    onSelect = { index -> onChangeWebTextZoom(DisplaySettings.TEXT_ZOOM_CHOICES[index]) }
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp)
                 )
-            }
-
-            Surface(
-                shape = MaterialTheme.shapes.large,
-                tonalElevation = 2.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                SettingsRow(
+                    title = AppStrings.tr(appLanguage, "Dark Mode for Websites", "الوضع الداكن للمواقع"),
+                    description = AppStrings.tr(
+                        appLanguage,
+                        "Enforces WebView algorithmic darkening, #121212 surface, and native site dark themes.",
+                        "فرض الوضع الداكن على واجهات المواقع وسطوح المتصفح."
+                    )
                 ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            text = "Dark Mode for Websites",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "Enforces WebView algorithmic darkening, #121212 surface, and native site dark themes.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
                     Switch(
                         checked = darkModeForWebsites,
                         onCheckedChange = onToggleDarkModeForWebsites
@@ -1659,12 +1692,41 @@ fun SettingsScreen(
                 }
             }
 
+            SettingsCard {
+                SettingsRow(
+                    title = AppStrings.tr(appLanguage, "Hide preview in Recents (FLAG_SECURE)", "إخفاء المعاينة ومنع التصوير (FLAG_SECURE)"),
+                    description = AppStrings.tr(
+                        appLanguage,
+                        "Blocks screenshots and blurs app preview in Android Recents.",
+                        "يمنع أخذ لقطات شاشة ويخفي محتوى التطبيق في قائمة التطبيقات المفتوحة."
+                    )
+                ) {
+                    Switch(
+                        checked = privacyHideRecentsEnabled,
+                        onCheckedChange = onTogglePrivacyHideRecents
+                    )
+                }
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+                SettingsRow(
+                    title = AppStrings.tr(appLanguage, "App lock (Biometric / Device PIN)", "قفل التطبيق (البصمة / رمز الهاتف)"),
+                    description = AppStrings.tr(
+                        appLanguage,
+                        "Require fingerprint, face, or device PIN when returning to Multi-AI.",
+                        "طلب البصمة أو رمز القفل عند فتح أو العودة للتطبيق."
+                    )
+                ) {
+                    Switch(
+                        checked = privacyScreenLockEnabled,
+                        onCheckedChange = onTogglePrivacyScreenLock
+                    )
+                }
+            }
+
             // r403/r405: the kept-light list with per-host removal beside Clear.
-            Surface(
-                shape = MaterialTheme.shapes.large,
-                tonalElevation = 2.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            SettingsCard {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1681,9 +1743,9 @@ fun SettingsScreen(
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Text(
-                                text = "Sites kept light",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold
+                                text = AppStrings.tr(appLanguage, "Sites kept light", "مواقع مستثناة من الوضع الداكن"),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Medium
                             )
                             Text(
                                 text = if (keptLightHosts.isEmpty()) {
@@ -1896,33 +1958,11 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.labelLarge
             )
 
-            Surface(
-                shape = MaterialTheme.shapes.large,
-                tonalElevation = 2.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+            SettingsCard {
+                SettingsRow(
+                    title = "Google Sign-In Workaround",
+                    description = "Hides the WebView from the user agent so Google sign-in sometimes gets through Gemini. It is not a supported path: it fails on some accounts and can stop working at any time. Off sends an honest user agent. Applies on each tab's next page load."
                 ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            text = "Google Sign-In Workaround",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "Hides the WebView from the user agent so Google sign-in sometimes gets through Gemini. It is not a supported path: it fails on some accounts and can stop working at any time. Off sends an honest user agent. Applies on each tab's next page load.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
                     Switch(
                         checked = googleUaSpoofEnabled,
                         onCheckedChange = onToggleGoogleUaSpoof
@@ -1936,20 +1976,17 @@ fun SettingsScreen(
                 group = SettingsCatalog.group(SettingsGroupId.DIAGNOSTICS),
                 stateLine = SettingsCatalog.stateLine(SettingsGroupId.DIAGNOSTICS, groupState),
                 expanded = SettingsGroupId.DIAGNOSTICS.storageId in openGroups,
+                appLanguage = appLanguage,
                 onToggle = { toggleGroup(SettingsGroupId.DIAGNOSTICS) }
             )
             if (SettingsGroupId.DIAGNOSTICS.storageId in openGroups) {
 
             SettingsCard {
                 SettingsActionRow(
-                    title = "Clear all cache",
+                    title = AppStrings.tr(appLanguage, "Clear all cache", "مسح كل الكاش وبيانات المواقع"),
                     description = "Cookies, local storage and the page cache for every site. Your tabs, briefs and memories are not touched.",
-                    actionLabel = "Clear",
+                    actionLabel = AppStrings.tr(appLanguage, "Clear", "مسح"),
                     onClick = onClearAllCache
-                )
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp)
                 )
                 HorizontalDivider(
                     color = MaterialTheme.colorScheme.outlineVariant,
@@ -1957,9 +1994,9 @@ fun SettingsScreen(
                 )
                 // r275: the backup rows. The description says the one thing a user must know before saving one.
                 SettingsActionRow(
-                    title = "Back up settings",
+                    title = AppStrings.tr(appLanguage, "Back up settings", "نسخ احتياطي للإعدادات"),
                     description = "Every setting, both provider lists and the API keys, in one text file. It contains your API keys in clear text, so save it somewhere you trust and not in a shared folder.",
-                    actionLabel = "Save",
+                    actionLabel = AppStrings.tr(appLanguage, "Save", "حفظ"),
                     onClick = { backupLauncher.launch(SettingsBackupCodec.FILE_NAME) }
                 )
                 HorizontalDivider(
@@ -1967,10 +2004,30 @@ fun SettingsScreen(
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
                 SettingsActionRow(
-                    title = "Restore settings",
+                    title = AppStrings.tr(appLanguage, "Restore settings", "استعادة الإعدادات"),
                     description = "Replaces every setting on this screen, both provider lists, the display settings and the sign-in exceptions with what is in the file. It asks first, and it refuses a file it does not fully understand.",
-                    actionLabel = "Restore",
+                    actionLabel = AppStrings.tr(appLanguage, "Restore", "استعادة"),
                     onClick = { restoreLauncher.launch(arrayOf("text/plain", "application/octet-stream")) }
+                )
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+                SettingsActionRow(
+                    title = AppStrings.tr(appLanguage, "Export workspace JSON", "تصدير مساحة العمل (JSON)"),
+                    description = "Saves Bookmarks, Prompts, Compare History, Arena Elo votes, Prompt Queue, Personas & UI preferences.",
+                    actionLabel = AppStrings.tr(appLanguage, "Export", "تصدير"),
+                    onClick = { workspaceExportLauncher.launch(com.multiai.browser.data.settings.WorkspaceDataBackupCodec.FILE_NAME) }
+                )
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+                SettingsActionRow(
+                    title = AppStrings.tr(appLanguage, "Import workspace JSON", "استيراد مساحة العمل (JSON)"),
+                    description = "Restores Bookmarks, Prompts, Compare History, Arena Leaderboard, Queue & Personas from a workspace JSON file.",
+                    actionLabel = AppStrings.tr(appLanguage, "Import", "استيراد"),
+                    onClick = { workspaceImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }
                 )
                 HorizontalDivider(
                     color = MaterialTheme.colorScheme.outlineVariant,
@@ -1979,30 +2036,20 @@ fun SettingsScreen(
                 // r274: Reset Defaults left the footer with the footer. A destructive action belongs next to the
                 // other repair actions, and it still asks before it wipes anything (r267).
                 SettingsActionRow(
-                    title = "Reset all settings to defaults",
+                    title = AppStrings.tr(appLanguage, "Reset all settings to defaults", "إعادة ضبط الإعدادات للوضع الافتراضي"),
                     description = "Puts every summariser setting back to how the app ships. It asks first.",
-                    actionLabel = "Reset",
+                    actionLabel = AppStrings.tr(appLanguage, "Reset", "ضبط"),
                     isDestructive = true,
                     onClick = { showResetConfirm = true }
                 )
             }
 
             Text(
-                text = "Recording for a bug report, and the two files that fix a changed provider without a new build.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Text(
                 text = "Diagnostic recording",
                 style = MaterialTheme.typography.labelLarge
             )
 
-            Surface(
-                shape = MaterialTheme.shapes.large,
-                tonalElevation = 2.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            SettingsCard {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2384,15 +2431,31 @@ private fun SettingsGroupHeader(
     group: SettingsGroup,
     stateLine: String,
     expanded: Boolean,
+    appLanguage: AppLanguage = AppLanguage.ENGLISH,
     onToggle: () -> Unit
 ) {
+    val displayTitle = if (appLanguage == AppLanguage.ARABIC) {
+        when (group.id) {
+            SettingsGroupId.HANDOFF -> "التلخيص ونقل السياق"
+            SettingsGroupId.CAPTURE -> "التقاط المحادثات"
+            SettingsGroupId.SENDING -> "الإرسال والتبديل التلقائي"
+            SettingsGroupId.SPENDING -> "الاستهلاك والنماذج المجانية"
+            SettingsGroupId.TOOLS -> "الأدوات و MCP"
+            SettingsGroupId.MEMORY -> "الذاكرة المحفوظة"
+            SettingsGroupId.APPEARANCE -> "المظهر، اللغة والخصوصية"
+            SettingsGroupId.DIAGNOSTICS -> "النسخ الاحتياطي والتشخيص"
+        }
+    } else {
+        group.title
+    }
     Surface(
-        shape = MaterialTheme.shapes.large,
-        tonalElevation = 2.dp,
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        tonalElevation = 0.dp,
         modifier = Modifier
             .fillMaxWidth()
             .clickable(
-                onClickLabel = if (expanded) "Collapse ${group.title}" else "Expand ${group.title}"
+                onClickLabel = if (expanded) "Collapse $displayTitle" else "Expand $displayTitle"
             ) { onToggle() }
     ) {
         Row(
@@ -2407,9 +2470,10 @@ private fun SettingsGroupHeader(
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
-                    text = group.title,
+                    text = displayTitle,
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 if (stateLine.isNotBlank()) {
                     Text(
@@ -2425,7 +2489,8 @@ private fun SettingsGroupHeader(
                 } else {
                     Icons.Rounded.KeyboardArrowDown
                 },
-                contentDescription = null
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
             )
         }
     }

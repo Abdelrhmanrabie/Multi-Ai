@@ -186,6 +186,12 @@ class ArenaStatsStore(context: Context) {
         prefs.edit().remove(KEY_VOTES).apply()
     }
 
+    fun replaceAll(votes: List<SavedArenaVote>): List<SavedArenaVote> {
+        val limited = votes.take(ArenaStatsCodec.MAX_VOTES)
+        prefs.edit().putString(KEY_VOTES, ArenaStatsCodec.encode(limited)).apply()
+        return limited
+    }
+
     companion object {
         const val FILE_NAME = "arena_stats"
         const val KEY_VOTES = "votes"

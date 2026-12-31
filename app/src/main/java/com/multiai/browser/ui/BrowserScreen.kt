@@ -607,7 +607,8 @@ fun BrowserScreen(
                     compareRuns = compareHistory.size,
                     arenaVotes = arenaTotalVotes,
                     bookmarks = bookmarks.size,
-                    queuedPrompts = uiState.promptQueue.size
+                    queuedPrompts = uiState.promptQueue.size,
+                    blockedTrackers = viewModel.webViewPool.totalBlockedTrackersCount()
                 ),
                 appLanguage = displaySettings.appLanguage,
                 onOpenBookmarks = {
@@ -755,6 +756,8 @@ fun BrowserScreen(
                                 appLanguage = displaySettings.appLanguage,
                                 onMenu = { isProviderDrawerOpen = true },
                                 onOpenActiveServices = { showActiveServices = true },
+                                onQuickSend = viewModel::toggleQuickSendBar,
+                                onQuickCompare = viewModel::openCompareDialog,
                                 onAction = onShellAction
                             )
                         }
@@ -1018,6 +1021,10 @@ fun BrowserScreen(
                     onChangeAppLanguage = viewModel::setAppLanguage,
                     dynamicColorEnabled = displaySettings.dynamicColorEnabled,
                     onToggleDynamicColor = viewModel::setDynamicColorEnabled,
+                    privacyHideRecentsEnabled = displaySettings.privacyHideRecentsEnabled,
+                    onTogglePrivacyHideRecents = viewModel::setPrivacyHideRecentsEnabled,
+                    privacyScreenLockEnabled = displaySettings.privacyScreenLockEnabled,
+                    onTogglePrivacyScreenLock = viewModel::setPrivacyScreenLockEnabled,
                     googleUaSpoofEnabled = uiState.googleUaSpoofEnabled,
                     onToggleGoogleUaSpoof = viewModel::setGoogleUaSpoofEnabled,
                     autoScrollCaptureEnabled = uiState.autoScrollCaptureEnabled,
@@ -1052,6 +1059,8 @@ fun BrowserScreen(
                     onClearAllCache = viewModel::clearAllSiteData,
                     onBuildSettingsBackup = viewModel::settingsBackupText,
                     onRestoreSettingsBackup = viewModel::restoreSettingsBackup,
+                    onBuildWorkspaceJsonBackup = viewModel::buildWorkspaceJsonBackup,
+                    onRestoreWorkspaceJsonBackup = viewModel::restoreWorkspaceJsonBackup,
                     isDiagnosticRecording = uiState.isDiagnosticRecording,
                     onStartDiagnosticRecording = viewModel::startDiagnosticRecording,
                     onStopDiagnosticRecording = viewModel::stopDiagnosticRecording,
@@ -1140,6 +1149,7 @@ fun BrowserScreen(
             compareHistory = compareHistory,
             activePersona = activePersona,
             appLanguage = displaySettings.appLanguage,
+            blindMode = uiState.compareBlindMode,
             votedOutcome = uiState.compareVotedOutcome,
             prompt = uiState.comparePrompt,
             leftProviderId = uiState.compareLeftProviderId,
@@ -1151,6 +1161,7 @@ fun BrowserScreen(
             onSelectLeft = { providerId -> viewModel.selectCompareProvider(true, providerId) },
             onSelectRight = { providerId -> viewModel.selectCompareProvider(false, providerId) },
             onToggleStartFresh = viewModel::setCompareStartFresh,
+            onToggleBlindMode = viewModel::setCompareBlindMode,
             onSwapSides = viewModel::swapCompareProviders,
             onCyclePersona = viewModel::cycleSystemPersona,
             onOpenPersonaPicker = viewModel::openPersonaPicker,

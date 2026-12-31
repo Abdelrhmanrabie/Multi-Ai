@@ -2,13 +2,18 @@ package com.multiai.browser
 
 import android.Manifest
 import android.app.Activity
+import android.app.KeyguardManager
 import android.app.UiModeManager
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.CancellationSignal
+import android.view.WindowManager
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import androidx.activity.ComponentActivity
@@ -16,13 +21,35 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import com.multiai.browser.data.settings.AppLanguage
+import com.multiai.browser.data.settings.AppStrings
 import com.multiai.browser.notify.ReplyNotifier
 import com.multiai.browser.ui.BrowserScreen
 import com.multiai.browser.ui.BrowserViewModel
@@ -36,6 +63,16 @@ class MainActivity : ComponentActivity() {
     private var pendingMarkdownExportContent: String? = null
     private var pendingMarkdownSuggestedName: String? = null
     private var lastAppliedDarkMode: Boolean? = null
+    private var isPrivacyLocked by mutableStateOf(false)
+    private var hasEverPausedWithLock = false
+
+    private val deviceCredentialLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            isPrivacyLocked = false
+        }
+    }
 
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -141,7 +178,10 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        handleNotificationIntent(intent)
+        handleIncomingIntent(intent)
+        if (browserViewModel.displaySettings.value.privacyScreenLockEnabled) {
+            isPrivacyLocked = true
+        }
 
         setContent {
             val uiState by browserViewModel.uiState.collectAsState()
@@ -154,12 +194,34 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(uiState.darkModeForWebsites) {
                 applyNightMode(uiState.darkModeForWebsites)
             }
+            LaunchedEffect(displaySettings.privacyHideRecentsEnabled) {
+                if (displaySettings.privacyHideRecentsEnabled) {
+                    window.setFlags(
+                        WindowManager.LayoutParams.FLAG_SECURE,
+                        WindowManager.LayoutParams.FLAG_SECURE
+                    )
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            }
+            LaunchedEffect(displaySettings.privacyScreenLockEnabled) {
+                if (!displaySettings.privacyScreenLockEnabled) {
+                    isPrivacyLocked = false
+                }
+            }
             CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
                 MultiAiBrowserTheme(
                     darkTheme = uiState.darkModeForWebsites,
                     dynamicColor = displaySettings.dynamicColorEnabled
                 ) {
-                    BrowserScreen(viewModel = browserViewModel)
+                    if (isPrivacyLocked && displaySettings.privacyScreenLockEnabled) {
+                        PrivacyLockGate(
+                            language = displaySettings.appLanguage,
+                            onUnlock = ::authenticateAppLock
+                        )
+                    } else {
+                        BrowserScreen(viewModel = browserViewModel)
+                    }
                 }
             }
         }
@@ -252,9 +314,18 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         browserViewModel.setAppInForeground(true)
         browserViewModel.webViewPool.onHostResume()
+        if (browserViewModel.displaySettings.value.privacyScreenLockEnabled && hasEverPausedWithLock) {
+            isPrivacyLocked = true
+        }
+        if (isPrivacyLocked && browserViewModel.displaySettings.value.privacyScreenLockEnabled) {
+            authenticateAppLock()
+        }
     }
 
     override fun onPause() {
+        if (browserViewModel.displaySettings.value.privacyScreenLockEnabled) {
+            hasEverPausedWithLock = true
+        }
         browserViewModel.setAppInForeground(false)
         browserViewModel.webViewPool.onHostPause()
         super.onPause()
@@ -286,12 +357,128 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleNotificationIntent(intent)
+        handleIncomingIntent(intent)
     }
 
-    private fun handleNotificationIntent(intent: Intent?) {
-        val tabId = intent?.getStringExtra(ReplyNotifier.EXTRA_TAB_ID)?.takeIf { it.isNotBlank() } ?: return
-        browserViewModel.selectTab(tabId)
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        val tabId = intent.getStringExtra(ReplyNotifier.EXTRA_TAB_ID)?.takeIf { it.isNotBlank() }
+        if (tabId != null) {
+            browserViewModel.selectTab(tabId)
+            return
+        }
+        when (intent.action) {
+            Intent.ACTION_PROCESS_TEXT -> {
+                val text = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()?.trim()
+                if (!text.isNullOrBlank()) {
+                    browserViewModel.receiveExternalPromptText(text)
+                }
+            }
+            Intent.ACTION_SEND -> {
+                val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim().orEmpty()
+                val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+                val combined = listOf(subject, text).filter { it.isNotBlank() }.joinToString("\n\n")
+                if (combined.isNotBlank()) {
+                    browserViewModel.receiveExternalPromptText(combined)
+                }
+            }
+            "com.multiai.browser.SHORTCUT_QUICK_SEND" -> browserViewModel.openQuickSendBarFromShortcut()
+            "com.multiai.browser.SHORTCUT_COMPARE" -> browserViewModel.openCompareDialog()
+            "com.multiai.browser.SHORTCUT_QUEUE" -> browserViewModel.openPromptQueueDialog()
+            "com.multiai.browser.SHORTCUT_BOOKMARKS" -> browserViewModel.openBookmarksDialog()
+        }
     }
 
+    private fun authenticateAppLock() {
+        val keyguard = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        if (keyguard?.isDeviceSecure == false) {
+            isPrivacyLocked = false
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                val prompt = BiometricPrompt.Builder(this)
+                    .setTitle(AppStrings.tr(browserViewModel.displaySettings.value.appLanguage, "Unlock Multi-AI Browser", "فتح متصفح الذكاء المتعدد"))
+                    .setAllowedAuthenticators(
+                        BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                            BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                    )
+                    .build()
+                prompt.authenticate(
+                    CancellationSignal(),
+                    mainExecutor,
+                    object : BiometricPrompt.AuthenticationCallback() {
+                        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) {
+                            isPrivacyLocked = false
+                        }
+                    }
+                )
+            }.onFailure { launchKeyguardFallback(keyguard) }
+        } else {
+            launchKeyguardFallback(keyguard)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun launchKeyguardFallback(keyguard: KeyguardManager?) {
+        val km = keyguard ?: run {
+            isPrivacyLocked = false
+            return
+        }
+        val credIntent = km.createConfirmDeviceCredentialIntent(
+            AppStrings.tr(browserViewModel.displaySettings.value.appLanguage, "Unlock Multi-AI Browser", "فتح متصفح الذكاء المتعدد"),
+            AppStrings.tr(browserViewModel.displaySettings.value.appLanguage, "Verify identity to view your AI chats", "تحقق من هويتك للوصول للمحادثات")
+        )
+        if (credIntent != null) {
+            runCatching { deviceCredentialLauncher.launch(credIntent) }.onFailure { isPrivacyLocked = false }
+        } else {
+            isPrivacyLocked = false
+        }
+    }
+}
+
+@Composable
+private fun PrivacyLockGate(
+    language: AppLanguage,
+    onUnlock: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(32.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Lock,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(48.dp)
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = AppStrings.tr(language, "Multi-AI is Locked", "التطبيق مقفول لحماية خصوصيتك"),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = AppStrings.tr(
+                    language,
+                    "Authenticate with fingerprint or device PIN to access your AI sessions.",
+                    "استخدم البصمة أو رمز القفل لفتح جلسات الذكاء الاصطناعي."
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(20.dp))
+            Button(onClick = onUnlock) {
+                Text(AppStrings.tr(language, "Unlock", "فتح القفل"))
+            }
+        }
+    }
 }

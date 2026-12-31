@@ -1,3 +1,12 @@
 <resources>
     <string name="app_name">Multi-AI Browser</string>
+    <string name="action_ask_multiai">Ask Multi-AI</string>
+    <string name="shortcut_quick_send_short">Quick Send</string>
+    <string name="shortcut_quick_send_long">Open Quick Send Bar</string>
+    <string name="shortcut_compare_short">Compare 2</string>
+    <string name="shortcut_compare_long">Compare Two AI Models</string>
+    <string name="shortcut_queue_short">Prompt Queue</string>
+    <string name="shortcut_queue_long">Run Prompt Queue</string>
+    <string name="shortcut_bookmarks_short">Bookmarks</string>
+    <string name="shortcut_bookmarks_long">Pinned Chat Links</string>
 </resources>
