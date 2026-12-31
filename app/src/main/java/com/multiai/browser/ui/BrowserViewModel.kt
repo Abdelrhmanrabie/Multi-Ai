@@ -1832,7 +1832,7 @@ class BrowserViewModel(application: Application) :
                 displayPreferences.setMaxActiveWebViews(maxActiveWebViews)
                 webViewPool.setTextZoomPercent(textZoomPercent)
                 webViewPool.setMaxActiveWebViews(maxActiveWebViews)
-                _displaySettings.value = DisplaySettings(
+                _displaySettings.value = _displaySettings.value.copy(
                     textZoomPercent = DisplaySettings.clampTextZoom(textZoomPercent),
                     maxActiveWebViews = DisplaySettings.clampKeepAlive(maxActiveWebViews)
                 )
@@ -2202,6 +2202,10 @@ class BrowserViewModel(application: Application) :
             currentState.activeTabId
         }
         val remappedFallbackUrl = nextTabs[nextActiveId]?.currentUrl
+        val nextSplitTabId = currentState.splitSecondaryTabId?.takeIf {
+            it != tabId && it != nextActiveId && nextTabs.containsKey(it)
+        }
+        webViewPool.setSplitSecondaryTab(nextSplitTabId)
 
         lastQuotaAlertEpochByTab.remove(tabId)
         lastTransientNoticeEpochByTab.remove(tabId)
@@ -2239,6 +2243,8 @@ class BrowserViewModel(application: Application) :
                 tabOrder = nextOrder,
                 tabs = nextTabs,
                 activeTabId = nextActiveId,
+                splitSecondaryTabId = nextSplitTabId,
+                quickSendSelectedTabIds = state.quickSendSelectedTabIds - tabId,
                 topics = sortTopicsStable(remappedTopics),
                 quotaAlert = state.quotaAlert?.takeUnless { it.tabId == tabId },
                 longChatAlert = state.longChatAlert?.takeUnless { it.tabId == tabId },
@@ -5812,6 +5818,10 @@ class BrowserViewModel(application: Application) :
             var completed = 0
             try {
                 while (true) {
+                    if (tabId !in _uiState.value.tabs) {
+                        _uiState.update { it.copy(promptQueueStatus = "Stopped: target tab closed") }
+                        return@launch
+                    }
                     val currentQueue = _uiState.value.promptQueue
                     val nextPrompt = currentQueue.firstOrNull() ?: break
                     _uiState.update {

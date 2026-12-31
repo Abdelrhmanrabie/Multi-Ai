@@ -11,11 +11,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BarChart
@@ -225,7 +225,7 @@ internal fun shellIcon(entry: ShellMenuEntry): ImageVector = when (entry.action)
     ShellAction.RELOAD -> Icons.Rounded.Refresh
     ShellAction.HARD_RELOAD -> Icons.Rounded.SyncProblem
     ShellAction.BACK -> Icons.AutoMirrored.Rounded.ArrowBack
-    ShellAction.FORWARD -> Icons.Rounded.ArrowForward
+    ShellAction.FORWARD -> Icons.AutoMirrored.Rounded.ArrowForward
     ShellAction.SCROLL_TO_TOP -> Icons.Rounded.ArrowUpward
     ShellAction.SCROLL_TO_BOTTOM -> Icons.Rounded.ArrowDownward
     ShellAction.FIND_IN_PAGE -> Icons.Rounded.FindInPage

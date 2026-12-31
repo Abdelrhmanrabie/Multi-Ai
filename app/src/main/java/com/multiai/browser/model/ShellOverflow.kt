@@ -361,7 +361,9 @@ object ShellOverflow {
         out += ShellMenuEntry(ShellAction.CAPTURE_LOG, tr("Capture route log", "سجل الالتقاط"), ShellGroup.STATE, "captureLog")
         out += ShellMenuEntry(
             ShellAction.COOLDOWN,
-            context.cooldownLabel?.let { "Clear cooldown ($it)" } ?: "Mark account cooldown (5h)",
+            context.cooldownLabel?.let {
+                tr("Clear cooldown ($it)", "إنهاء التبريد ($it)")
+            } ?: tr("Mark account cooldown (5h)", "تفعيل تبريد الحساب (5 ساعات)"),
             ShellGroup.STATE,
             "cooldown"
         )
