@@ -173,6 +173,7 @@ import com.multiai.browser.data.export.MultiFormatExporter
 import com.multiai.browser.data.settings.AppLanguage
 import com.multiai.browser.data.settings.ConversationBookmark
 import com.multiai.browser.data.settings.ConversationBookmarkStore
+import com.multiai.browser.data.settings.PromptQueueStore
 import com.multiai.browser.data.settings.SystemPersona
 import com.multiai.browser.data.settings.SystemPersonaStore
 import com.multiai.browser.data.settings.SystemPersonas
@@ -995,6 +996,15 @@ class BrowserViewModel(application: Application) :
     private val _bookmarks = MutableStateFlow(bookmarkStore.load())
     val bookmarks: StateFlow<List<ConversationBookmark>> = _bookmarks.asStateFlow()
 
+    private val promptQueueStore = PromptQueueStore(application.applicationContext)
+
+    init {
+        val persistedQueue = promptQueueStore.load()
+        if (persistedQueue.isNotEmpty()) {
+            _uiState.update { it.copy(promptQueue = persistedQueue) }
+        }
+    }
+
     @Volatile
     private var isAppInForeground: Boolean = true
     private var promptQueueJob: Job? = null
@@ -1499,6 +1509,47 @@ class BrowserViewModel(application: Application) :
             ensureTabInitializedAsync(secondTab.tabId, protectedTabId = state.activeTabId)
         }
         _snackbarEvents.tryEmit("Split screen: ${state.activeTab.customLabel} + ${secondTab.customLabel}")
+    }
+
+    fun openTabInSplitView(tabId: String) {
+        val state = _uiState.value
+        val target = state.tabs[tabId] ?: return
+        if (tabId == state.activeTabId) return
+        webViewPool.setSplitSecondaryTab(tabId)
+        _uiState.update { it.copy(splitSecondaryTabId = tabId) }
+        viewModelScope.launch {
+            ensureTabInitializedAsync(tabId, protectedTabId = state.activeTabId)
+        }
+        _snackbarEvents.tryEmit("Split screen: ${state.activeTab.customLabel} + ${target.customLabel}")
+    }
+
+    fun openSessionDashboard() {
+        _uiState.update { it.copy(showSessionDashboardDialog = true) }
+    }
+
+    fun dismissSessionDashboard() {
+        _uiState.update { it.copy(showSessionDashboardDialog = false) }
+    }
+
+    fun sendAnswerToQuickBar(providerLabel: String, answer: String) {
+        val trimmed = answer.trim()
+        if (trimmed.isEmpty()) return
+        val excerpt = if (trimmed.length > 1200) trimmed.take(1200) + "…" else trimmed
+        val draft = "Based on $providerLabel's reply:\n\"$excerpt\"\n\nFollow-up: "
+        _uiState.update { state ->
+            val defaults = if (state.quickSendSelectedTabIds.isEmpty()) {
+                state.orderedTabs.filter { it.provider.id.isNotBlank() }.map { it.tabId }.toSet()
+            } else {
+                state.quickSendSelectedTabIds
+            }
+            state.copy(
+                showBroadcastResultsDialog = false,
+                showCompareDialog = false,
+                quickSendBarOpen = true,
+                quickSendPrompt = draft,
+                quickSendSelectedTabIds = defaults
+            )
+        }
     }
 
     fun swapSplitViewPanes() {
@@ -2957,6 +3008,16 @@ class BrowserViewModel(application: Application) :
             }
             webViewPool.reload(active.tabId)
         }
+    }
+
+    fun reloadBypassCacheActiveTab() {
+        val active = _uiState.value.activeTab
+        _uiState.update { state ->
+            val current = state.tabs[active.tabId] ?: return@update state
+            state.copy(tabs = state.tabs + (active.tabId to current.copy(connectionError = null)))
+        }
+        webViewPool.reloadBypassCache(active.tabId)
+        _snackbarEvents.tryEmit("Reloaded ${active.customLabel} without cache")
     }
 
     fun resetActiveTabToProviderHome() {
@@ -5625,6 +5686,21 @@ class BrowserViewModel(application: Application) :
         )
     }
 
+    fun exportComparisonAsJson() {
+        val session = _uiState.value.compareSession ?: return
+        val startedAt = System.currentTimeMillis()
+        val run = com.multiai.browser.data.compare.CompareRules.document(session, startedAt)
+        exportRawMarkdownAsFormat(
+            markdown = run.markdown(),
+            baseName = "Compare_${transcriptExporter.buildTimestampString(startedAt)}",
+            providerLabel = "${session.left.providerLabel} vs ${session.right.providerLabel}",
+            sourceUrl = "",
+            timestampMs = startedAt,
+            extension = "json",
+            mimeType = "application/json"
+        )
+    }
+
     private fun exportRawMarkdownAsFormat(
         markdown: String,
         baseName: String,
@@ -5685,7 +5761,11 @@ class BrowserViewModel(application: Application) :
     fun addPromptToQueue(prompt: String) {
         val clean = prompt.trim()
         if (clean.isEmpty()) return
-        _uiState.update { it.copy(promptQueue = it.promptQueue + clean) }
+        _uiState.update { state ->
+            val updated = state.promptQueue + clean
+            promptQueueStore.save(updated)
+            state.copy(promptQueue = updated)
+        }
     }
 
     fun movePromptInQueue(fromIndex: Int, toIndex: Int) {
@@ -5694,6 +5774,7 @@ class BrowserViewModel(application: Application) :
             val mutable = state.promptQueue.toMutableList()
             val item = mutable.removeAt(fromIndex)
             mutable.add(toIndex, item)
+            promptQueueStore.save(mutable)
             state.copy(promptQueue = mutable)
         }
     }
@@ -5701,12 +5782,15 @@ class BrowserViewModel(application: Application) :
     fun removePromptFromQueue(index: Int) {
         _uiState.update { state ->
             if (index !in state.promptQueue.indices) return@update state
-            state.copy(promptQueue = state.promptQueue.filterIndexed { i, _ -> i != index })
+            val updated = state.promptQueue.filterIndexed { i, _ -> i != index }
+            promptQueueStore.save(updated)
+            state.copy(promptQueue = updated)
         }
     }
 
     fun clearPromptQueue() {
         promptQueueJob?.cancel()
+        promptQueueStore.save(emptyList())
         _uiState.update {
             it.copy(
                 promptQueue = emptyList(),
@@ -5748,8 +5832,10 @@ class BrowserViewModel(application: Application) :
                         return@launch
                     }
                     _uiState.update {
+                        val remaining = it.promptQueue.drop(1)
+                        promptQueueStore.save(remaining)
                         it.copy(
-                            promptQueue = it.promptQueue.drop(1),
+                            promptQueue = remaining,
                             promptQueueStatus = "Waiting for reply to finish..."
                         )
                     }

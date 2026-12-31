@@ -291,6 +291,7 @@ data class BrowserUiState(
     val splitSecondaryTabId: String? = null,
     val showBookmarksDialog: Boolean = false,
     val showPersonaPickerDialog: Boolean = false,
+    val showSessionDashboardDialog: Boolean = false,
     val compareVotedOutcome: com.multiai.browser.data.compare.ArenaOutcome? = null,
     val showArenaLeaderboardDialog: Boolean = false,
     val promptQueue: List<String> = emptyList(),

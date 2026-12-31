@@ -18,6 +18,7 @@ package com.multiai.browser.model
  */
 enum class ShellAction {
     RELOAD,
+    HARD_RELOAD,
     BACK,
     FORWARD,
     SCROLL_TO_TOP,
@@ -57,6 +58,7 @@ enum class ShellAction {
     ACTIVE_SERVICES,
     PROVIDER_STATUS,
     ARENA_LEADERBOARD,
+    SESSION_STATS,
     CAPTURE_LOG,
     COOLDOWN,
     BOOKMARK_CHAT,
@@ -187,6 +189,13 @@ object ShellOverflow {
             ShellGroup.PAGE,
             "reload"
         )
+        out += ShellMenuEntry(
+            ShellAction.HARD_RELOAD,
+            tr("Hard reload (bypass cache)", "تحديث قسري (بدون كاش)"),
+            ShellGroup.PAGE,
+            "hardReload",
+            enabled = !context.isBusy
+        )
         out += ShellMenuEntry(ShellAction.BACK, tr("Back", "رجوع"), ShellGroup.PAGE, "back")
         out += ShellMenuEntry(ShellAction.FORWARD, tr("Forward", "تقدّم"), ShellGroup.PAGE, "forward")
         out += ShellMenuEntry(ShellAction.SCROLL_TO_TOP, tr("Scroll to top", "أعلى الصفحة"), ShellGroup.PAGE, "up")
@@ -261,21 +270,21 @@ object ShellOverflow {
         )
         out += ShellMenuEntry(
             ShellAction.CONTEXT_PROBE,
-            "What will this page accept?",
+            tr("What will this page accept?", "قدرات هذه الصفحة"),
             ShellGroup.CHAT,
             "contextProbe",
             enabled = !context.isBusy
         )
         out += ShellMenuEntry(
             ShellAction.HAND_OFF,
-            "Hand off to another AI",
+            tr("Hand off to another AI", "نقل السياق لنموذج آخر"),
             ShellGroup.CHAT,
             "swap",
             enabled = !context.isBusy
         )
         out += ShellMenuEntry(
             ShellAction.SECOND_OPINION,
-            "Second opinion",
+            tr("Second opinion", "رأي نموذج ثانٍ"),
             ShellGroup.CHAT,
             "second",
             enabled = !context.isBusy
@@ -292,7 +301,7 @@ object ShellOverflow {
         if (context.shareEnabled) {
             out += ShellMenuEntry(
                 ShellAction.SHARE_LINK,
-                "Share as a public link",
+                tr("Share as a public link", "مشاركة كرابط عام"),
                 ShellGroup.CHAT,
                 "share",
                 enabled = !context.isBusy
@@ -300,7 +309,7 @@ object ShellOverflow {
         }
         out += ShellMenuEntry(
             ShellAction.AUTO_SCROLL_CAPTURE,
-            "Collect the whole chat",
+            tr("Collect the whole chat", "سحب المحادثة كاملة"),
             ShellGroup.CHAT,
             "collect",
             enabled = !context.isBusy
@@ -325,19 +334,19 @@ object ShellOverflow {
                 checked = topic.topicId == context.activeTopicId
             )
         }
-        out += ShellMenuEntry(ShellAction.NEW_TOPIC, "New topic", ShellGroup.TOPICS, "add")
+        out += ShellMenuEntry(ShellAction.NEW_TOPIC, tr("New topic", "موضوع جديد"), ShellGroup.TOPICS, "add")
         // r390: always present and always enabled. It is the one entry a person needs when a provider has logged
         // them out or a second account is the whole point, and neither depends on the page, the capture or a
         // cooldown alert being on screen.
         out += ShellMenuEntry(
             ShellAction.ADD_ACCOUNT,
-            "Add account tab",
+            tr("Add account tab", "إضافة تاب حساب"),
             ShellGroup.TOPICS,
             "account"
         )
         out += ShellMenuEntry(
             ShellAction.DELETE_TOPIC,
-            "Delete this topic",
+            tr("Delete this topic", "حذف هذا الموضوع"),
             ShellGroup.TOPICS,
             "delete",
             destructive = true,
@@ -348,6 +357,7 @@ object ShellOverflow {
         out += ShellMenuEntry(ShellAction.ACTIVE_SERVICES, tr("Active services", "التابات النشطة"), ShellGroup.STATE, "apps")
         out += ShellMenuEntry(ShellAction.PROVIDER_STATUS, tr("Provider status", "حالة المزودين"), ShellGroup.STATE, "status")
         out += ShellMenuEntry(ShellAction.ARENA_LEADERBOARD, tr("Arena leaderboard", "ترتيب النماذج (Arena)"), ShellGroup.STATE, "leaderboard")
+        out += ShellMenuEntry(ShellAction.SESSION_STATS, tr("Workspace overview", "لوحة الجلسة والإحصائيات"), ShellGroup.STATE, "stats")
         out += ShellMenuEntry(ShellAction.CAPTURE_LOG, tr("Capture route log", "سجل الالتقاط"), ShellGroup.STATE, "captureLog")
         out += ShellMenuEntry(
             ShellAction.COOLDOWN,
@@ -371,28 +381,28 @@ object ShellOverflow {
         )
         out += ShellMenuEntry(
             ShellAction.EXPORT_HISTORY,
-            "What has left this app?",
+            tr("What has left this app?", "سجل التصدير والمشاركة"),
             ShellGroup.LIBRARY,
             "exportHistory"
         )
-        out += ShellMenuEntry(ShellAction.TRANSCRIPT_SEARCH, "Search saved chats", ShellGroup.LIBRARY, "search")
-        out += ShellMenuEntry(ShellAction.SAVED_BRIEFS, "Saved briefs & history", ShellGroup.LIBRARY, "history")
-        out += ShellMenuEntry(ShellAction.MEMORY, "Memory", ShellGroup.LIBRARY, "memory")
-        out += ShellMenuEntry(ShellAction.COPY_CHAT_URL, "Copy chat URL", ShellGroup.LIBRARY, "copy")
-        out += ShellMenuEntry(ShellAction.OPEN_EXTERNAL, "Open in external browser", ShellGroup.LIBRARY, "external")
+        out += ShellMenuEntry(ShellAction.TRANSCRIPT_SEARCH, tr("Search saved chats", "بحث في المحادثات المحفوظة"), ShellGroup.LIBRARY, "search")
+        out += ShellMenuEntry(ShellAction.SAVED_BRIEFS, tr("Saved briefs & history", "الملخصات وسجل المحادثات"), ShellGroup.LIBRARY, "history")
+        out += ShellMenuEntry(ShellAction.MEMORY, tr("Memory", "الذاكرة"), ShellGroup.LIBRARY, "memory")
+        out += ShellMenuEntry(ShellAction.COPY_CHAT_URL, tr("Copy chat URL", "نسخ رابط المحادثة"), ShellGroup.LIBRARY, "copy")
+        out += ShellMenuEntry(ShellAction.OPEN_EXTERNAL, tr("Open in external browser", "فتح في متصفح خارجي"), ShellGroup.LIBRARY, "external")
 
         // ── theirs ───────────────────────────────────────────────────────────
         out += ShellMenuEntry(ShellAction.SETTINGS, tr("Settings", "الإعدادات"), ShellGroup.THEIRS, "settings")
         out += ShellMenuEntry(
             ShellAction.CLEAR_SITE_DATA,
-            "Clear site data for this tab",
+            tr("Clear site data for this tab", "مسح بيانات الموقع للتاب"),
             ShellGroup.THEIRS,
             "clear",
             enabled = !context.isBusy
         )
         out += ShellMenuEntry(
             ShellAction.SIGN_OUT_GOOGLE,
-            "Sign out of Google (all tabs)",
+            tr("Sign out of Google (all tabs)", "تسجيل الخروج من جوجل (كل التابات)"),
             ShellGroup.THEIRS,
             "signout",
             enabled = !context.isBusy
@@ -400,14 +410,14 @@ object ShellOverflow {
         if (context.canCloseSlot) {
             out += ShellMenuEntry(
                 ShellAction.CLOSE_SLOT,
-                "Close account slot (${context.slotLabel})",
+                tr("Close account slot (${context.slotLabel})", "إغلاق تاب الحساب (${context.slotLabel})"),
                 ShellGroup.THEIRS,
                 "close",
                 destructive = true,
                 enabled = !context.isBusy
             )
         }
-        out += ShellMenuEntry(ShellAction.ABOUT, "About", ShellGroup.THEIRS, "about")
+        out += ShellMenuEntry(ShellAction.ABOUT, tr("About", "حول التطبيق"), ShellGroup.THEIRS, "about")
 
         return out
     }

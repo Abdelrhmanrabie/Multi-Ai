@@ -40,6 +40,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.multiai.browser.data.export.MarkdownParser
+import com.multiai.browser.data.export.RichMdBlock
 import com.multiai.browser.data.export.pdf.PdfBlockKind
 import com.multiai.browser.data.export.pdf.PdfBlocks
 import com.multiai.browser.data.local.ChatTranscriptEntity
@@ -324,11 +326,21 @@ fun TranscriptReaderDialog(
             }
         },
         dismissButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 val allText = turns?.joinToString("\n\n") { "${it.heading} (${it.role})\n${it.body}" }.orEmpty()
+                val allCode = remember(turns) {
+                    turns.orEmpty()
+                        .flatMap { t -> MarkdownParser.parse(t.body).filterIsInstance<RichMdBlock.Code>() }
+                        .joinToString("\n\n") { block -> "// [${block.language}]\n${block.code}" }
+                }
                 if (allText.isNotBlank()) {
                     TextButton(onClick = { onCopyText(transcript.pageTitle.ifBlank { "Transcript" }, allText) }) {
                         Text("Copy all")
+                    }
+                }
+                if (allCode.isNotBlank()) {
+                    TextButton(onClick = { onCopyText("Code snippets", allCode) }) {
+                        Text("Code")
                     }
                 }
                 if (onExportHtml != null) {

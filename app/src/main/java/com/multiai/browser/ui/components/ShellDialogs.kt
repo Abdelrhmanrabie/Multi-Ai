@@ -70,6 +70,7 @@ fun ActiveServicesDialog(
     onSelect: (String) -> Unit,
     onClose: (String) -> Unit,
     onCloseOthers: (String) -> Unit,
+    onOpenInSplit: (String) -> Unit = {},
     onTrimBackgroundTabs: () -> Unit = {},
     /**
      * r390: the second way in to another account tab. This dialog is the list of open services, so it is where a
@@ -148,8 +149,16 @@ fun ActiveServicesDialog(
                             )
                         }
                         if (rows.size > 1) {
+                            if (!row.isActive) {
+                                TextButton(onClick = {
+                                    onOpenInSplit(row.tabId)
+                                    onDismiss()
+                                }) {
+                                    Text("Split", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
                             TextButton(onClick = { onCloseOthers(row.tabId) }) {
-                                Text("Close others", style = MaterialTheme.typography.labelMedium)
+                                Text("Others", style = MaterialTheme.typography.labelMedium)
                             }
                             IconButton(onClick = { onClose(row.tabId) }, modifier = Modifier.size(32.dp)) {
                                 Icon(

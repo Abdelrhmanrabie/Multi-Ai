@@ -107,6 +107,7 @@ fun CompareDialog(
     onVoteOutcome: (ArenaOutcome) -> Unit = {},
     onOpenLeaderboard: () -> Unit = {},
     onExportHtml: () -> Unit = {},
+    onExportJson: () -> Unit = {},
     onRestoreHistory: (SavedCompareRecord) -> Unit = {},
     onClearHistory: () -> Unit = {},
     aftercare: String,
@@ -403,6 +404,12 @@ fun CompareDialog(
                         ) {
                             Text("HTML")
                         }
+                        OutlinedButton(
+                            onClick = onExportJson,
+                            enabled = session != null && !isComparing
+                        ) {
+                            Text("JSON")
+                        }
                     }
 
                     val canJudge = session != null &&
@@ -512,6 +519,16 @@ fun CompareDialog(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                if (diff.leftUniqueTerms.isNotEmpty() || diff.rightUniqueTerms.isNotEmpty()) {
+                                    Text(
+                                        text = "Distinct terms · ${session.left.providerLabel}: " +
+                                            diff.leftUniqueTerms.joinToString(", ").ifBlank { "—" } +
+                                            " | ${session.right.providerLabel}: " +
+                                            diff.rightUniqueTerms.joinToString(", ").ifBlank { "—" },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                             }
                         }
                     }

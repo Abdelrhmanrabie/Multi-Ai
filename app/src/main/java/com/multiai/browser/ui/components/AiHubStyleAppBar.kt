@@ -18,6 +18,7 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.Splitscreen
 import androidx.compose.material.icons.rounded.Summarize
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.SyncProblem
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.DropdownMenu
@@ -221,6 +223,7 @@ fun AiHubStyleAppBar(
 /** The icon for a menu line: by action, with the two state-bearing rows drawn from their own state. */
 internal fun shellIcon(entry: ShellMenuEntry): ImageVector = when (entry.action) {
     ShellAction.RELOAD -> Icons.Rounded.Refresh
+    ShellAction.HARD_RELOAD -> Icons.Rounded.SyncProblem
     ShellAction.BACK -> Icons.AutoMirrored.Rounded.ArrowBack
     ShellAction.FORWARD -> Icons.Rounded.ArrowForward
     ShellAction.SCROLL_TO_TOP -> Icons.Rounded.ArrowUpward
@@ -254,6 +257,7 @@ internal fun shellIcon(entry: ShellMenuEntry): ImageVector = when (entry.action)
     ShellAction.ACTIVE_SERVICES -> Icons.Rounded.Apps
     ShellAction.PROVIDER_STATUS -> Icons.Rounded.Schedule
     ShellAction.ARENA_LEADERBOARD -> Icons.Rounded.EmojiEvents
+    ShellAction.SESSION_STATS -> Icons.Rounded.BarChart
     ShellAction.CAPTURE_LOG -> Icons.Rounded.ListAlt
     ShellAction.COOLDOWN -> Icons.Rounded.Schedule
     ShellAction.BOOKMARK_CHAT -> Icons.Rounded.BookmarkAdd

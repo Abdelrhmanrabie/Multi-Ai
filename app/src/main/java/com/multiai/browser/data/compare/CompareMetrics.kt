@@ -16,7 +16,9 @@ data class CompareDiffSummary(
     val right: SideStats,
     val overlapPercent: Int,
     val fasterSide: String?,
-    val fasterMarginMs: Long
+    val fasterMarginMs: Long,
+    val leftUniqueTerms: List<String> = emptyList(),
+    val rightUniqueTerms: List<String> = emptyList()
 )
 
 object CompareMetrics {
@@ -24,6 +26,13 @@ object CompareMetrics {
     private val FENCE_OPEN = Regex("(?m)^```")
     private val LIST_LINE = Regex("(?m)^\\s*(?:[-*+]|\\d+[.)])\\s+")
     private val WORD_REGEX = Regex("[\\p{L}\\p{N}_]{2,}")
+    private val STOP_WORDS = setOf(
+        "the", "and", "for", "that", "this", "with", "from", "are", "was", "have", "not",
+        "but", "you", "your", "can", "use", "into", "when", "more", "will", "about", "they",
+        "which", "their", "then", "than", "also", "been", "such", "only", "most", "some",
+        "من", "في", "على", "إلى", "عن", "مع", "هذا", "هذه", "التي", "الذي", "كان", "يكون",
+        "أن", "إن", "لا", "ما", "أو", "ثم", "قد", "كما", "هو", "هي"
+    )
 
     fun statsFor(text: String): SideStats {
         val clean = text.trim()
@@ -67,12 +76,29 @@ object CompareMetrics {
             lMs > 0 && rMs > 0 && rMs < lMs -> session.right.providerLabel to (lMs - rMs)
             else -> null to 0L
         }
+        val leftUnique = extractTopUniqueTerms(session.left.answer, rightWords)
+        val rightUnique = extractTopUniqueTerms(session.right.answer, leftWords)
         return CompareDiffSummary(
             left = leftStats,
             right = rightStats,
             overlapPercent = overlapPercent,
             fasterSide = fasterSide,
-            fasterMarginMs = margin
+            fasterMarginMs = margin,
+            leftUniqueTerms = leftUnique,
+            rightUniqueTerms = rightUnique
         )
+    }
+
+    private fun extractTopUniqueTerms(text: String, otherWords: Set<String>, limit: Int = 5): List<String> {
+        val counts = LinkedHashMap<String, Int>()
+        for (match in WORD_REGEX.findAll(text.lowercase())) {
+            val word = match.value
+            if (word.length < 3 || word in STOP_WORDS || word in otherWords) continue
+            counts[word] = (counts[word] ?: 0) + 1
+        }
+        return counts.entries
+            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenByDescending { it.key.length })
+            .take(limit)
+            .map { it.key }
     }
 }

@@ -66,5 +66,7 @@ class CompareMetricsTest {
         assertEquals("ChatGPT", summary.fasterSide)
         assertEquals(900L, summary.fasterMarginMs)
         assertTrue(summary.overlapPercent in 10..90)
+        assertTrue("ownership" in summary.leftUniqueTerms || "guarantees" in summary.leftUniqueTerms)
+        assertTrue("compile" in summary.rightUniqueTerms || "enforces" in summary.rightUniqueTerms)
     }
 }

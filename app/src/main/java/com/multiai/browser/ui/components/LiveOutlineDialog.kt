@@ -20,6 +20,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.multiai.browser.data.settings.AppLanguage
+import com.multiai.browser.data.settings.AppStrings
 import com.multiai.browser.scraper.LiveOutlineItem
 
 /**
@@ -30,24 +32,33 @@ import com.multiai.browser.scraper.LiveOutlineItem
 fun LiveOutlineDialog(
     tabLabel: String,
     items: List<LiveOutlineItem>,
+    appLanguage: AppLanguage = AppLanguage.ENGLISH,
     onJump: (Int) -> Unit,
     onRefresh: () -> Unit,
     onDismiss: () -> Unit
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Live chat outline · $tabLabel") },
+        title = { Text("${AppStrings.tr(appLanguage, "Live chat outline", "فهرس المحادثة")} · $tabLabel") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (items.isEmpty()) {
                     Text(
-                        text = "No questions or headings were detected in the visible page yet. Scroll the chat or refresh.",
+                        text = AppStrings.tr(
+                            appLanguage,
+                            "No questions or headings were detected in the visible page yet. Scroll the chat or refresh.",
+                            "لم يتم رصد أسئلة أو عناوين في الجزء المرئي من الصفحة بعد. مرر المحادثة أو اضغط تحديث."
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 } else {
                     Text(
-                        text = "${items.size} items found. Tap one to scroll straight to it.",
+                        text = AppStrings.tr(
+                            appLanguage,
+                            "${items.size} items found. Tap one to scroll straight to it.",
+                            "تم العثور على ${items.size} عناصر. اضغط على أي عنصر للانتقال إليه مباشرة."
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -92,10 +103,14 @@ fun LiveOutlineDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onRefresh) { Text("Refresh") }
+            TextButton(onClick = onRefresh) {
+                Text(AppStrings.tr(appLanguage, "Refresh", "تحديث"))
+            }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
+            TextButton(onClick = onDismiss) {
+                Text(AppStrings.tr(appLanguage, "Close", "إغلاق"))
+            }
         }
     )
 }

@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Stop
@@ -45,6 +46,7 @@ fun BroadcastResultsDialog(
     onExportHtml: (BroadcastRun) -> Unit = {},
     onExportJson: (BroadcastRun) -> Unit = {},
     onRetrySilent: (BroadcastRun) -> Unit = {},
+    onSendToQuickBar: (label: String, answer: String) -> Unit = { _, _ -> },
     onJumpToTab: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -115,6 +117,19 @@ fun BroadcastResultsDialog(
                                     }
                                     Row {
                                         if (isAnswered) {
+                                            IconButton(
+                                                onClick = {
+                                                    tts.stop()
+                                                    onSendToQuickBar(item.target.providerLabel, item.answer)
+                                                },
+                                                modifier = Modifier.size(30.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Rounded.Send,
+                                                    contentDescription = "Continue in Quick Send",
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
                                             IconButton(
                                                 onClick = { tts.toggle(speakId, item.answer) },
                                                 modifier = Modifier.size(30.dp)

@@ -53,6 +53,7 @@ class ShellOverflowTest {
      */
     private val actionFunctions: Map<ShellAction, String> = mapOf(
         ShellAction.RELOAD to "reloadOrStopActiveTab",
+        ShellAction.HARD_RELOAD to "reloadBypassCacheActiveTab",
         ShellAction.BACK to "goBackInActiveTab",
         ShellAction.FORWARD to "goForwardInActiveTab",
         ShellAction.SCROLL_TO_TOP to "scrollActiveTabToTop",
@@ -87,6 +88,7 @@ class ShellOverflowTest {
         ShellAction.ADD_ACCOUNT to "openAddAccountDialog",
         ShellAction.PROVIDER_STATUS to "ProviderStatusDialog",
         ShellAction.ARENA_LEADERBOARD to "openArenaLeaderboard",
+        ShellAction.SESSION_STATS to "openSessionDashboard",
         ShellAction.SAVED_BRIEFS to "openSavedBriefsArchive",
         ShellAction.BOOKMARK_CHAT to "bookmarkActiveChat",
         ShellAction.BOOKMARKS to "openBookmarksDialog",

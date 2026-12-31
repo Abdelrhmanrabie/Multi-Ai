@@ -844,6 +844,13 @@ class WebViewPool(
         wv.reload()
     }
 
+    fun reloadBypassCache(tabId: String) {
+        val wv = instances[tabId] ?: return
+        configureCookies(wv)
+        wv.clearCache(false)
+        wv.reload()
+    }
+
     fun stopLoading(tabId: String) {
         instances[tabId]?.stopLoading()
     }

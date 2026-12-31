@@ -113,6 +113,7 @@ import com.multiai.browser.scraper.HandoffInjector
 import com.multiai.browser.scraper.ToolCall
 import com.multiai.browser.scraper.ToolCallSummary
 import com.multiai.browser.data.catalog.AccentColors
+import com.multiai.browser.data.settings.ArabicTextNormalizer
 import com.multiai.browser.data.settings.CompressionSettings
 import com.multiai.browser.data.settings.ProviderCooldowns
 import com.multiai.browser.model.ShellAction
@@ -140,6 +141,8 @@ import com.multiai.browser.ui.components.ProviderDrawerSheet
 import com.multiai.browser.ui.components.ProviderStatusDialog
 import com.multiai.browser.ui.components.QuickSendBar
 import com.multiai.browser.ui.components.QuickSendTargetOption
+import com.multiai.browser.ui.components.SessionDashboardDialog
+import com.multiai.browser.ui.components.SessionDashboardStats
 import com.multiai.browser.ui.components.TranscriptReaderDialog
 import com.multiai.browser.ui.ProviderManageScreen
 import androidx.compose.ui.graphics.Color
@@ -389,6 +392,7 @@ fun BrowserScreen(
     val onShellAction: (ShellMenuEntry) -> Unit = { entry ->
         when (entry.action) {
             ShellAction.RELOAD -> viewModel.reloadOrStopActiveTab()
+            ShellAction.HARD_RELOAD -> viewModel.reloadBypassCacheActiveTab()
             ShellAction.BACK -> viewModel.goBackInActiveTab()
             ShellAction.FORWARD -> viewModel.goForwardInActiveTab()
             ShellAction.SCROLL_TO_TOP -> viewModel.scrollActiveTabToTop()
@@ -423,6 +427,7 @@ fun BrowserScreen(
             ShellAction.ACTIVE_SERVICES -> showActiveServices = true
             ShellAction.PROVIDER_STATUS -> showProviderStatus = true
             ShellAction.ARENA_LEADERBOARD -> viewModel.openArenaLeaderboard()
+            ShellAction.SESSION_STATS -> viewModel.openSessionDashboard()
             ShellAction.CAPTURE_LOG -> showCaptureLedger = true
             ShellAction.COOLDOWN -> {
                 if (activeCooldownLabel != null) {
@@ -475,6 +480,7 @@ fun BrowserScreen(
                         .forEach { viewModel.removeAccountSlot(it) }
                     viewModel.selectTab(keepTabId)
                 },
+                onOpenInSplit = viewModel::openTabInSplitView,
                 onTrimBackgroundTabs = viewModel::trimBackgroundWebViews,
                 // r390: the list of open services is where a person looks to open another one.
                 onAddAccount = {
@@ -582,8 +588,46 @@ fun BrowserScreen(
             ArenaLeaderboardDialog(
                 standings = arenaStandings,
                 totalVotes = arenaTotalVotes,
+                appLanguage = displaySettings.appLanguage,
+                onCopyReport = { report ->
+                    viewModel.copyTextToClipboard("Arena Leaderboard", report, "Copied Arena leaderboard")
+                },
                 onReset = viewModel::resetArenaStats,
                 onDismiss = viewModel::dismissArenaLeaderboard
+            )
+        }
+
+        if (uiState.showSessionDashboardDialog) {
+            SessionDashboardDialog(
+                stats = SessionDashboardStats(
+                    openTabs = orderedTabs.size,
+                    ramTabs = uiState.activePoolTabIds.size,
+                    savedTranscripts = uiState.savedTranscripts.size,
+                    savedPrompts = savedPrompts.size,
+                    compareRuns = compareHistory.size,
+                    arenaVotes = arenaTotalVotes,
+                    bookmarks = bookmarks.size,
+                    queuedPrompts = uiState.promptQueue.size
+                ),
+                appLanguage = displaySettings.appLanguage,
+                onOpenBookmarks = {
+                    viewModel.dismissSessionDashboard()
+                    viewModel.openBookmarksDialog()
+                },
+                onOpenLeaderboard = {
+                    viewModel.dismissSessionDashboard()
+                    viewModel.openArenaLeaderboard()
+                },
+                onOpenPromptLibrary = {
+                    viewModel.dismissSessionDashboard()
+                    showPromptLibrary = true
+                },
+                onOpenPromptQueue = {
+                    viewModel.dismissSessionDashboard()
+                    viewModel.openPromptQueueDialog()
+                },
+                onTrimRam = viewModel::trimBackgroundWebViews,
+                onDismiss = viewModel::dismissSessionDashboard
             )
         }
 
@@ -609,6 +653,7 @@ fun BrowserScreen(
             LiveOutlineDialog(
                 tabLabel = activeTab.customLabel,
                 items = uiState.liveOutlineItems,
+                appLanguage = displaySettings.appLanguage,
                 onJump = viewModel::jumpToLiveOutlineItem,
                 onRefresh = viewModel::refreshLiveOutline,
                 onDismiss = viewModel::dismissLiveOutlineDialog
@@ -635,6 +680,7 @@ fun BrowserScreen(
                     onExportHtml = viewModel::exportBroadcastRunAsHtml,
                     onExportJson = viewModel::exportBroadcastRunAsJson,
                     onRetrySilent = viewModel::retrySilentBroadcastTargets,
+                    onSendToQuickBar = viewModel::sendAnswerToQuickBar,
                     onJumpToTab = viewModel::jumpToCompareTab,
                     onDismiss = viewModel::dismissBroadcastResultsDialog
                 )
@@ -1116,6 +1162,7 @@ fun BrowserScreen(
             onVoteOutcome = viewModel::voteCompareOutcome,
             onOpenLeaderboard = viewModel::openArenaLeaderboard,
             onExportHtml = viewModel::exportComparisonAsHtml,
+            onExportJson = viewModel::exportComparisonAsJson,
             onRestoreHistory = viewModel::restoreCompareFromHistory,
             onClearHistory = viewModel::clearCompareHistory,
             aftercare = com.multiai.browser.data.compare.CompareRules.aftercareSentence(
@@ -2258,12 +2305,25 @@ private fun SavedBriefsArchiveDialog(
                 val sketches = TranscriptSearch.sketchesOf(
                     com.multiai.browser.data.export.TranscriptLibrary.load(transcriptsDirectory)
                 )
-                TranscriptSearch.filter(
+                val directIds = TranscriptSearch.filter(
                     entities = filteredTranscripts,
                     query = needle,
                     textOf = { entry -> runCatching { File(entry.transcriptFilePath).readText() }.getOrNull() },
                     mayHold = TranscriptSearch.mayHold(sketches, needle)
-                ).map { it.id }
+                ).map { it.id }.toSet()
+                val normalizedIds = filteredTranscripts
+                    .filter { entry ->
+                        entry.id !in directIds && (
+                            ArabicTextNormalizer.containsNormalized(entry.pageTitle, needle) ||
+                                ArabicTextNormalizer.containsNormalized(entry.previewText, needle) ||
+                                ArabicTextNormalizer.containsNormalized(
+                                    runCatching { File(entry.transcriptFilePath).readText() }.getOrDefault(""),
+                                    needle
+                                )
+                            )
+                    }
+                    .map { it.id }
+                (directIds + normalizedIds).toList()
             }
         }
     }
