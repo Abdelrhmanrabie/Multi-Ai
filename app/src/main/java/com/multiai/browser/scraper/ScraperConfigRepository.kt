@@ -63,8 +63,47 @@ data class ScraperProfile(
      * [SelectorVersioning]. Empty means "the flat fields above are the only generation", which is what
      * every profile written before this round means, so nothing has to migrate.
      */
-    val versions: List<SelectorVersion> = emptyList()
+    val versions: List<SelectorVersion> = emptyList(),
+    /**
+     * r310: this provider's capture generations, newest first when read through [CaptureSelectors].
+     *
+     * A row here replaces the app's baseline capture selectors for the pages it matches, so a provider
+     * redesign is an entry in `scraper_profiles.json` rather than an edit to the injected script. Empty
+     * means "the baseline in [ScraperConfig.captureDefaults] is the only generation", which is what every
+     * profile means today.
+     */
+    val captureVersions: List<CaptureSelectors> = emptyList(),
+    /**
+     * r264: the page furniture this provider's site puts next to a conversation (action bars, thought
+     * panels, toolbars, menus, source lists), as selectors. Read only by the structural fallback in
+     * [TranscriptExtractor.buildExtractionScript], and only once the profile's own selectors have
+     * produced nothing, so a positive match is never filtered by them.
+     *
+     * The data is in `scraper_profiles.json`: `discoveryExclusionsBase` holds the chrome every page
+     * shares, and a profile's own `exclusionSelectors` are prepended to it here. Empty means the
+     * provider has no exclusion list in the source this round read (`agent-bubbles`), and such a
+     * provider keeps exactly the fallback it had before: six of the eighteen profiles are in that
+     * group and are named in `ExclusionDiscoveryTest`.
+     */
+    val exclusionSelectors: List<String> = emptyList(),
+    /**
+     * r288: whether these selectors were ever checked against a live page, and what they were based on.
+     *
+     * A pack written from a catalogue URL and this app's generic selector set is useful - the provider
+     * becomes readable in principle instead of falling through to the generic profile - but it must not
+     * present itself as tested. The default is true so every profile written before this field existed
+     * keeps the meaning it had; a pack that was not opened is marked false, with [selectorSource] saying
+     * exactly what it came from.
+     */
+    val selectorsVerified: Boolean = true,
+    val selectorSource: String = ""
 ) {
+    /** The line the app shows for this profile's confidence. Absent when the profile predates the field. */
+    fun selectorConfidenceLabel(): String? = when {
+        selectorsVerified -> null
+        selectorSource.isNotBlank() -> "Selectors unverified: $selectorSource"
+        else -> "Selectors unverified: no page was opened for this profile"
+    }
     companion object {
         /** r222: the profile every site without one of its own is scraped with. */
         const val GENERIC_PROFILE_ID = "generic"
@@ -83,7 +122,36 @@ data class ScraperProfile(
 
 data class ScraperConfig(
     val version: Int,
-    val profiles: List<ScraperProfile>
+    val profiles: List<ScraperProfile>,
+    /**
+     * r310: the capture selectors a page is watched with when the provider has no row for it.
+     *
+     * Read from the file's `captureDefaults` block, so a selector the capture path uses can be corrected
+     * without a rebuild, exactly like the rest of this file. When the block is absent the app's own
+     * [CaptureSelectors.SHIPPED] baseline applies, which is what every config written before this round
+     * means and what every test JSON without the block gets.
+     */
+    val captureDefaults: CaptureSelectors = CaptureSelectors.SHIPPED
+)
+
+/** r352: which table is actually in use, so the screen can say it and a test can assert it. */
+enum class CatalogueOrigin {
+    /** The person's own edited copy of the selector file. It wins over everything. */
+    EDITED,
+
+    /** A remote catalogue this build accepted. */
+    REMOTE,
+
+    /** The catalogue this build ships, which is also what a broken or absent file falls back to. */
+    SHIPPED
+}
+
+/** r310: what a load produced, and why it is not the file that was asked for when it is not. */
+data class ConfigLoadOutcome(
+    val config: ScraperConfig,
+    val warning: String?,
+    /** r352: which table this is. Shipped unless a caller says otherwise, which is what every pre-r352 call means. */
+    val origin: CatalogueOrigin = CatalogueOrigin.SHIPPED
 )
 
 /**
@@ -91,6 +159,10 @@ data class ScraperConfig(
  * `File(appContext.filesDir, "scraper_profiles.json")`, automatically seeded on first run
  * from `app/src/main/assets/scraper_profiles.json` so users can live-edit broken selectors
  * in Settings without rebuilding the APK.
+ *
+ * r352: a catalogue fetched from an address the person names sits between those two, and
+ * [parseWithRemote] is the whole precedence rule: their edited file, then the remote file, then the shipped
+ * table. The remote text is set through [setRemoteCatalogue]; nothing in this class fetches anything.
  */
 class ScraperConfigRepository(private val appContext: Context) {
 
@@ -101,6 +173,16 @@ class ScraperConfigRepository(private val appContext: Context) {
         fun parseConfigJson(jsonText: String): ScraperConfig {
             val root = JSONObject(jsonText)
             val version = root.optInt("version", 1)
+            // r264: the chrome list every page shares, written once in the file and prepended to the
+            // profiles that carry their own list. A profile with no list gets nothing, not the base:
+            // otherwise every provider would silently start running exclusion discovery.
+            val discoveryExclusionsBase = root.optJSONArray("discoveryExclusionsBase").toStringList()
+            // r310: the capture path's baseline selectors, in the file so a selector it uses can be fixed
+            // without a rebuild. Absent means the app's own baseline, which is what every config written
+            // before this round means; present but incomplete is an error that names the field.
+            val captureDefaults = root.optJSONObject("captureDefaults")?.let {
+                CaptureSelectors.fromJson(it, "captureDefaults")
+            } ?: CaptureSelectors.SHIPPED
             val profilesArray = root.optJSONArray("profiles")
                 ?: throw IllegalArgumentException("scraper_profiles.json must define a 'profiles' array")
             if (profilesArray.length() == 0) {
@@ -153,10 +235,44 @@ class ScraperConfigRepository(private val appContext: Context) {
                         }
                     }
 
+                    val ownExclusions = item.optJSONArray("exclusionSelectors").toStringList()
+                    val exclusionSelectors = if (ownExclusions.isEmpty()) {
+                        emptyList()
+                    } else {
+                        (discoveryExclusionsBase + ownExclusions).distinct()
+                    }
+
                     val inputSelectors = item.optJSONArray("inputSelectors").toStringList()
                         .ifEmpty { ScraperProfile.DEFAULT_INPUT_SELECTORS }
                     val fileInputSelector = item.optString("fileInputSelector")
                         .takeIf { it.isNotBlank() }
+
+                    // r310: this provider's capture generations, validated here so a bad row stops the load
+                    // with a message that names the profile and the row instead of failing at capture.
+                    val captureVersions = item.optJSONArray("captureVersions").let { array ->
+                        if (array == null) {
+                            emptyList()
+                        } else {
+                            val providerId = item.optString("providerId")
+                            val parsed = buildList {
+                                for (v in 0 until array.length()) {
+                                    val obj = array.optJSONObject(v)
+                                        ?: throw IllegalArgumentException(
+                                            "profile '$providerId' captureVersions[$v]: not a JSON object"
+                                        )
+                                    add(CaptureSelectors.fromJson(obj, "profile '$providerId' captureVersions[$v]"))
+                                }
+                            }
+                            val duplicate = parsed.groupBy { it.label }.entries.firstOrNull { it.value.size > 1 }
+                            if (duplicate != null) {
+                                throw IllegalArgumentException(
+                                    "profile '$providerId': captureVersions has two rows labelled " +
+                                        "'${duplicate.key}', so which generation a page used would depend on order"
+                                )
+                            }
+                            CaptureSelectors.newestFirst(parsed)
+                        }
+                    }
 
                     add(
                         ScraperProfile(
@@ -171,7 +287,15 @@ class ScraperConfigRepository(private val appContext: Context) {
                             inputSelectors = inputSelectors,
                             fileInputSelector = fileInputSelector,
                             quotaTriggers = quotaTriggers,
-                            versions = versions
+                            versions = versions,
+                            captureVersions = captureVersions,
+                            exclusionSelectors = exclusionSelectors,
+                            selectorsVerified = if (item.has("selectorsVerified")) {
+                                item.optBoolean("selectorsVerified", true)
+                            } else {
+                                true
+                            },
+                            selectorSource = item.optString("selectorSource")
                         )
                     )
                 }
@@ -179,7 +303,7 @@ class ScraperConfigRepository(private val appContext: Context) {
             if (profiles.isEmpty()) {
                 throw IllegalArgumentException("No valid scraper profiles found in JSON")
             }
-            return ScraperConfig(version = version, profiles = profiles)
+            return ScraperConfig(version = version, profiles = profiles, captureDefaults = captureDefaults)
         }
 
         private fun JSONArray?.toStringList(): List<String> {
@@ -210,17 +334,167 @@ class ScraperConfigRepository(private val appContext: Context) {
             }
         }
 
+        /**
+         * r322: a host pattern may name a path as well as a host.
+         *
+         * r299 recorded the reason this exists and left it unfixed: copilot-gh's tool lives at
+         * `github.com/copilot`, a host-only pattern for it claims every GitHub page - a repository, an issue,
+         * a profile - and the app could then try to read one of those as a chat and save an empty or wrong
+         * transcript. That round wrote "`hostPatterns` match hosts, not paths, so there is no narrower pattern
+         * to write without inventing one; flagged, not worked around".
+         *
+         * The rule now has a form for it. `host/path` means: the host half matches exactly as it always has
+         * (the host itself or one of its subdomains), and the path half must then be the URL's whole path or a
+         * prefix ending on a segment boundary. So `github.com/copilot` matches `/copilot` and `/copilot/c/123`
+         * and not `/copilotx` or `/torvalds/copilot`. A pattern with no `/` keeps its old meaning exactly, so
+         * every other profile is unaffected.
+         *
+         * The evidence for copilot-gh's narrower value is the entry that produced the profile
+         * (`app/src/main/assets/provider_catalog.json:2863-2873`, url and freshUrl both
+         * `https://github.com/copilot`) and the source that URL was read from (Multi-Web-Chat, commit
+         * a4d482f, `src-tauri/src/registry.rs:26-28`, `start_url: "https://github.com/copilot"`).
+         */
         fun matchesHostPattern(url: String?, pattern: String): Boolean {
             val host = extractHostFromUrl(url) ?: return false
             if (SHARED_OAUTH_HOSTS.contains(host)) return false
             val cleanPattern = pattern.trim().lowercase().removePrefix("www.")
             if (cleanPattern.isBlank()) return false
-            return host == cleanPattern || host.endsWith(".$cleanPattern")
+            val slash = cleanPattern.indexOf('/')
+            if (slash < 0) return host == cleanPattern || host.endsWith(".$cleanPattern")
+            val patternHost = cleanPattern.substring(0, slash)
+            if (patternHost.isBlank()) return false
+            // A path belongs to one host. A subdomain is a different site with its own paths, so it does not
+            // inherit this row's path rule; if a provider ever moves its chat to a subdomain it gets its own row.
+            if (host != patternHost) return false
+            // A trailing slash names the host and nothing more, so it keeps the whole-host meaning.
+            val patternPath = cleanPattern.substring(slash).trimEnd('/')
+            if (patternPath.isBlank()) return true
+            val path = extractPathFromUrl(url)
+            return path == patternPath || path.startsWith("$patternPath/")
+        }
+
+        /**
+         * r322: the path half of a URL, lowercased, with no query and no fragment. A URL that cannot be
+         * parsed gives an empty path, which matches no path pattern rather than every one.
+         */
+        fun extractPathFromUrl(url: String?): String {
+            if (url.isNullOrBlank()) return ""
+            return try {
+                URI(url.trim()).path.orEmpty().ifBlank { "/" }
+            } catch (_: Exception) {
+                ""
+            }
+        }
+
+        /**
+         * r310: parse the file in use, and fall back to the bundled table when that file cannot be used.
+         *
+         * The editable copy is a text field in Settings, so a half-finished edit is a real state and a bad
+         * row must not stop the app from capturing. What it must not do is pass silently: the reason comes
+         * back with the config, the caller records it, and the table in use is the bundled one.
+         *
+         * Both sides are tried as values so this can be tested without a Context, which is the only way the
+         * "a bad row fails loudly" rule gets a test rather than a sentence.
+         */
+        /**
+         * r352: the same question as [parseWithFallback], with a remote catalogue in the middle.
+         *
+         * The order is the whole rule, and it is the order ophel uses between a local patch and a registry one
+         * (`remote-config-cache.ts:83-100`: the local patch wins over the cached registry entry):
+         *
+         * 1. the person's own edited file, when it differs from the shipped one and reads - their edit wins;
+         * 2. the remote catalogue, when one was accepted;
+         * 3. the shipped table.
+         *
+         * A remote file that cannot be read never removes anything: it is skipped, the warning names it, and the
+         * table in use is whatever the first two steps would have given without it. That is what makes "a
+         * malformed file never costs a provider that worked before" a property of this function.
+         */
+        fun parseWithRemote(
+            editableJson: String,
+            bundledJson: () -> String,
+            remoteJson: String?
+        ): ConfigLoadOutcome {
+            val bundled = bundledJson()
+            val edited = runCatching { parseConfigJson(editableJson) }
+            val editedIsOwnWork = editableJson != bundled
+            if (editedIsOwnWork) {
+                edited.getOrNull()?.let {
+                    return ConfigLoadOutcome(it, null, CatalogueOrigin.EDITED)
+                }
+            }
+            var remoteReason: String? = null
+            if (remoteJson != null) {
+                val remote = runCatching { parseConfigJson(remoteJson) }
+                remote.getOrNull()?.let {
+                    return ConfigLoadOutcome(it, null, CatalogueOrigin.REMOTE)
+                }
+                remoteReason = "the remote catalogue was rejected: " +
+                    (remote.exceptionOrNull()?.localizedMessage ?: "it could not be read")
+            }
+            edited.getOrNull()?.let {
+                return ConfigLoadOutcome(it, remoteReason, CatalogueOrigin.SHIPPED)
+            }
+            val editedReason = edited.exceptionOrNull()?.localizedMessage ?: "the edited file could not be read"
+            val bundledConfig = runCatching { parseConfigJson(bundled) }
+            bundledConfig.getOrNull()?.let {
+                val reason = listOfNotNull(editedReason, remoteReason).joinToString("; ")
+                return ConfigLoadOutcome(it, reason, CatalogueOrigin.SHIPPED)
+            }
+            throw IllegalArgumentException(
+                "neither the edited selector file nor the bundled one could be read: " + editedReason +
+                    "; bundled: " + (bundledConfig.exceptionOrNull()?.localizedMessage ?: "unknown error")
+            )
+        }
+
+        fun parseWithFallback(editableJson: String, bundledJson: () -> String): ConfigLoadOutcome {
+            val edited = runCatching { parseConfigJson(editableJson) }
+            edited.getOrNull()?.let { return ConfigLoadOutcome(it, null) }
+            val reason = edited.exceptionOrNull()?.localizedMessage ?: "the edited file could not be read"
+            val bundled = runCatching { parseConfigJson(bundledJson()) }
+            bundled.getOrNull()?.let { return ConfigLoadOutcome(it, reason) }
+            throw IllegalArgumentException(
+                "neither the edited selector file nor the bundled one could be read: " + reason +
+                    "; bundled: " + (bundled.exceptionOrNull()?.localizedMessage ?: "unknown error")
+            )
         }
     }
 
     @Volatile
     private var cachedConfig: ScraperConfig? = null
+
+    /**
+     * r310: what was wrong with the editable file the last time it was read, when it could not be used.
+     *
+     * Set when the user's own copy of `scraper_profiles.json` failed to parse and something else took its
+     * place, and - since r352 - also when an accepted remote catalogue could not be read and the shipped
+     * table was used instead. Null means the table in use is the one that was asked for. It exists so a bad
+     * row is reported where it is found instead of showing up as a capture that quietly read nothing.
+     */
+    @Volatile
+    var lastLoadWarning: String? = null
+        private set
+
+    /**
+     * r352: which table [loadConfig] last produced, so the settings screen can say "shipped" or "remote" instead
+     * of implying that a refresh changed something when it did not.
+     */
+    @Volatile
+    var lastOrigin: CatalogueOrigin = CatalogueOrigin.SHIPPED
+        private set
+
+    /**
+     * r352: the accepted remote catalogue's text, or null. Set by the view model from the cache at startup and
+     * after a refresh; changing it drops the parsed config so the next load reads the new table.
+     */
+    @Volatile
+    private var remoteJson: String? = null
+
+    fun setRemoteCatalogue(text: String?) {
+        if (text == remoteJson) return
+        remoteJson = text
+        cachedConfig = null
+    }
 
     private fun readBundledAssetJson(): String {
         return appContext.assets.open(ASSET_FILE_NAME).bufferedReader(Charsets.UTF_8).use {
@@ -251,8 +525,19 @@ class ScraperConfigRepository(private val appContext: Context) {
             readBundledAssetJson()
         }
 
-        return parseConfigJson(rawJson).also { cachedConfig = it }
+        val outcome = parseWithRemote(rawJson, ::readBundledAssetJson, remoteJson)
+        lastLoadWarning = outcome.warning
+        lastOrigin = outcome.origin
+        outcome.warning?.let { warning ->
+            // Loud at load: the table actually in use is the bundled one, and the reason is on the record
+            // before any capture runs, not discovered from a transcript that came out empty.
+            DiagnosticRecorder.logSync("SCRAPER_CONFIG", "editable selectors rejected: $warning")
+        }
+        return outcome.config.also { cachedConfig = it }
     }
+
+    /** r310: the capture baseline this config ships, for the script that watches the page. */
+    fun captureDefaults(): CaptureSelectors = loadConfig().captureDefaults
 
     fun getProfile(providerId: String, currentUrl: String? = null): ScraperProfile {
         val config = loadConfig()
@@ -278,6 +563,10 @@ class ScraperConfigRepository(private val appContext: Context) {
         val parsed = parseConfigJson(jsonText)
         File(appContext.filesDir, EDITABLE_FILE_NAME).writeText(jsonText, Charsets.UTF_8)
         cachedConfig = parsed
+        // r325: the file that was just saved is the one in use, so the reason the previous one was rejected is
+        // no longer true. Without this the Settings row kept reporting a file the user had already fixed, and
+        // the value would only clear at the next load.
+        lastLoadWarning = null
         return parsed
     }
 
@@ -286,6 +575,8 @@ class ScraperConfigRepository(private val appContext: Context) {
         val parsed = parseConfigJson(bundled)
         File(appContext.filesDir, EDITABLE_FILE_NAME).writeText(bundled, Charsets.UTF_8)
         cachedConfig = parsed
+        // r325: same reason as saveEditableJson - a reset cannot leave a warning about the file it replaced.
+        lastLoadWarning = null
         return bundled
     }
 }

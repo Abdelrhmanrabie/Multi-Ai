@@ -42,6 +42,41 @@ class ForcedDarkPagesTest {
         assertTrue(ForcedDarkPages.DARK_LUMINANCE_THRESHOLD in 0.2..0.6)
     }
 
+    /**
+     * r390: the white screen.
+     *
+     * The script used to start its luminance at 1.0, so a page whose html and body are both transparent - which is
+     * what every single-page app looks like from the outside - was judged white and inverted. Inverting a page
+     * that is actually dark is a white screen, which is the Duck.ai report. The rule now: no measurement, no
+     * inversion.
+     */
+    @Test
+    fun aPageWhoseBackgroundCannotBeReadIsNotInverted() {
+        val script = ForcedDarkPages.applyScript()
+        assertFalse(
+            "the old script assumed white when it could not read a background",
+            script.contains("var luminance = 1.0")
+        )
+        assertTrue(
+            "an unmeasurable page is reported as unproven rather than inverted",
+            script.contains(ForcedDarkPages.VERDICT_UNPROVEN)
+        )
+        assertTrue(
+            "and the verdict reaches Kotlin, which is where the second mechanism is switched on",
+            script.contains(ForcedDarkPages.BRIDGE_NAME)
+        )
+    }
+
+    @Test
+    fun theBackgroundIsLookedForBeyondHtmlAndBody() {
+        val script = ForcedDarkPages.applyScript()
+        // A wrapper-painted page is the case that produced the white screen: the sample has to walk the page.
+        assertTrue(script.contains("body *"))
+        assertTrue(script.contains(ForcedDarkPages.SAMPLE_LIMIT.toString()))
+        // A page that declares a background image is still left alone, and now says why.
+        assertTrue(script.contains("the background is an image"))
+    }
+
     @Test
     fun runningItTwiceDoesNotStackTwoFilters() {
         val script = ForcedDarkPages.applyScript()

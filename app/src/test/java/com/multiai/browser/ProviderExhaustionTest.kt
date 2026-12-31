@@ -48,6 +48,23 @@ class ProviderExhaustionTest {
         assertEquals("in about 3 hours", ProviderExhaustion.inWords(150 * minute))
         assertEquals("already", ProviderExhaustion.inWords(-5_000L))
     }
+
+    /**
+     * r366: the largest unit a person would say is the unit to say.
+     *
+     * The rule stopped at hours, so a free tier whose allowance resets tomorrow read "in about 24 hours" and one
+     * that resets on the first of next month read "in about 720 hours". The boundaries are asserted either side of
+     * the change: 1,439 minutes is still hours, 1,440 is a day, and the rounding of 2,159 to one day is deliberate.
+     */
+    @Test
+    fun aDayAndBeyondCountsInDays() {
+        assertEquals("in about 24 hours", ProviderExhaustion.inWords(1_439L * minute))
+        assertEquals("in about 1 day", ProviderExhaustion.inWords(1_440L * minute))
+        assertEquals("in about 1 day", ProviderExhaustion.inWords(2_159L * minute))
+        assertEquals("in about 2 days", ProviderExhaustion.inWords(2_160L * minute))
+        assertEquals("in about 7 days", ProviderExhaustion.inWords(10_080L * minute))
+        assertEquals("in about 30 days", ProviderExhaustion.inWords(43_200L * minute))
+    }
     @Test
     fun anOutageIsNotReportedAsASpentQuota() {
         val message = ProviderExhaustion.message(

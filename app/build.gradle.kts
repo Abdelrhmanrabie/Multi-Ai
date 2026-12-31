@@ -14,18 +14,21 @@ android {
         applicationId = "com.multiai.browser"
         minSdk = 28
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        // r390: the round number is the version code, so two builds can be told apart on a phone without
+        // uninstalling either one. Every round from here increments it.
+        versionCode = 405
+        versionName = "1.3.0 (r405)"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     signingConfigs {
         create("release") {
-            // r175: the release key lives in the source tree (app/keystore), not in CI secrets, so any machine
-            // produces a signed release with no setup. The environment still wins when it is set, which keeps
-            // the old CI path working for anyone who prefers it. Parsed by hand rather than with
-            // java.util.Properties: inside this block `java` resolves to Gradle's java extension.
+            // r175/r390: this block reads a release key; it does not carry one. The environment wins when it is
+            // set, and app/keystore/signing.properties is the fallback for a machine that has the key beside the
+            // source. Neither is in this tree: a private key is not source. So assembleRelease here produces an
+            // UNSIGNED apk, and a signed one needs a keystore supplied by one of those two routes. Parsed by hand
+            // rather than with java.util.Properties: inside this block `java` resolves to Gradle's java extension.
             val propsFile = file("keystore/signing.properties")
             val props = if (propsFile.exists()) {
                 propsFile.readLines()
@@ -47,8 +50,13 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
+            // r394: minification is off for the build he is publishing. R8 rewrites the WebView bridge - the
+            // @JavascriptInterface methods the extractor calls, and the reflection Room and OkHttp do - and none of
+            // that can be proven correct without a device run. A build a few MB larger that works beats a build that
+            // is small and silently loses the bridge. proguard-rules.pro carries the keeps for the round that turns
+            // this on and tests it.
+            isMinifyEnabled = false
+            isShrinkResources = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -73,6 +81,15 @@ android {
 
     buildFeatures {
         compose = true
+    }
+
+    // r236: the debug APK was 63 MB of which 65 MB was dex, stored uncompressed, so it could not be delivered on
+    // Telegram at all (50 MB limit). Compressing the dex costs a little install time and changes nothing else, which
+    // is the right trade for a build whose only job is to reach his phone.
+    packaging {
+        dex {
+            useLegacyPackaging = true
+        }
     }
 
     testOptions {

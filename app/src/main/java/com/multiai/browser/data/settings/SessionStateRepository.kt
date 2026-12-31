@@ -6,7 +6,6 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import com.multiai.browser.model.AiPreset
 import com.multiai.browser.model.NavigationLayoutMode
 import kotlinx.coroutines.flow.first
 import org.json.JSONArray
@@ -44,6 +43,10 @@ data class PersistedSessionState(
  * Persists open multi-account tabs, active topic workspace ID, custom slot labels,
  * last visited chat URLs, per-tab Desktop/Mobile UA state, WebView dark mode toggle,
  * cooldown timers, and active multi-hop relay chain metadata in Jetpack DataStore Preferences.
+ *
+ * r261: `presetId` holds the provider's catalog id (the same string `scraper_profiles.json` and the provider
+ * catalog use), written from `TabUiState.provider.id`. Nothing here resolves it to a provider any more; see
+ * `ProviderSessionRestore`.
  */
 class SessionStateRepository(private val appContext: Context) {
 
@@ -124,15 +127,19 @@ class SessionStateRepository(private val appContext: Context) {
                     val obj = tabsArray.optJSONObject(i) ?: continue
                     val tabId = obj.optString("tabId").trim()
                     val presetId = obj.optString("presetId").trim()
-                    val preset = AiPreset.entries.firstOrNull { it.id == presetId } ?: continue
-                    if (tabId.isEmpty()) continue
+                    // r261: the id is stored, not an enum constant, and it is the catalog's id - so this file no
+                    // longer has an opinion about which providers exist. A tab for a provider this build has
+                    // never heard of parses here and is dropped by the view model, which owns the catalog; a tab
+                    // for a provider the catalog gained since the session was written now survives.
+                    if (tabId.isEmpty() || presetId.isEmpty()) continue
                     val rawCooldown = obj.optLong("cooldownUntilEpochMs", 0L)
 
                     tabs += PersistedTabSlot(
                         tabId = tabId,
-                        presetId = preset.id,
-                        customLabel = obj.optString("customLabel").ifBlank { preset.label },
-                        lastVisitedUrl = obj.optString("lastVisitedUrl").ifBlank { preset.homeUrl },
+                        presetId = presetId,
+                        // Both fall back to the provider's own data in the view model, which has the catalog.
+                        customLabel = obj.optString("customLabel"),
+                        lastVisitedUrl = obj.optString("lastVisitedUrl"),
                         isDesktopMode = obj.optBoolean("isDesktopMode", false),
                         activeChainId = obj.optString("activeChainId").takeIf {
                             it.isNotBlank() && it != "null"

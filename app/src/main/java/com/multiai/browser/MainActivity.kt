@@ -109,11 +109,14 @@ class MainActivity : ComponentActivity() {
             audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !ReplyNotifier.canPost(this)) {
-            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        // r390: the prompt is not sent at launch any more. It is sent the first time the app is about to post a
+        // notice, which is when the person can tell what it is for; see BrowserViewModel.armReplyFinishedNotice.
+        browserViewModel.launchNotificationPermissionPrompt = {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !ReplyNotifier.canPost(this)) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
         }
 
-        handleSharedTextIntent(intent)
 
         browserViewModel.launchCreateMarkdownDocument = { suggestedFileName, markdownContent ->
             pendingMarkdownSuggestedName = suggestedFileName
@@ -264,15 +267,6 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleSharedTextIntent(intent)
-    }
-
-    /** r216: a plain-text share becomes a question in the fan-out box, never an automatic send. */
-    private fun handleSharedTextIntent(intent: Intent?) {
-        if (intent?.action != Intent.ACTION_SEND) return
-        val shared = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
-        if (shared.isEmpty()) return
-        browserViewModel.onSharedTextReceived(shared)
     }
 
 }

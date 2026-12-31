@@ -1,182 +1,16 @@
 package com.multiai.browser.model
 
-import androidx.compose.ui.graphics.Color
+import com.multiai.browser.data.catalog.ProviderCatalog
+import com.multiai.browser.data.catalog.ProviderEntry
 import com.multiai.browser.data.local.ChatTranscriptEntity
+import com.multiai.browser.data.settings.CaptureIntent
+import com.multiai.browser.scraper.PendingToolApproval
 
-enum class AiPreset(
-    val id: String,
-    val label: String,
-    val homeUrl: String,
-    val freshChatUrl: String,
-    val accentColor: Color,
-    val isStrictQuota: Boolean = false
-) {
-    CHATGPT(
-        id = "chatgpt",
-        label = "ChatGPT",
-        homeUrl = "https://chatgpt.com",
-        freshChatUrl = "https://chatgpt.com/",
-        accentColor = Color(0xFF10A37F),
-        isStrictQuota = false
-    ),
-    CLAUDE(
-        id = "claude",
-        label = "Claude",
-        homeUrl = "https://claude.ai",
-        freshChatUrl = "https://claude.ai/new",
-        accentColor = Color(0xFFD97757),
-        isStrictQuota = true
-    ),
-    GEMINI(
-        id = "gemini",
-        label = "Gemini",
-        homeUrl = "https://gemini.google.com",
-        freshChatUrl = "https://gemini.google.com/app",
-        accentColor = Color(0xFF2563EB),
-        isStrictQuota = false
-    ),
-    DEEPSEEK(
-        id = "deepseek",
-        label = "DeepSeek",
-        homeUrl = "https://chat.deepseek.com",
-        freshChatUrl = "https://chat.deepseek.com/",
-        accentColor = Color(0xFF4F46E5),
-        isStrictQuota = false
-    ),
-    DUCKAI(
-        id = "duckai",
-        label = "Duck.ai",
-        homeUrl = "https://duck.ai",
-        freshChatUrl = "https://duck.ai/",
-        accentColor = Color(0xFFDE5833),
-        isStrictQuota = false
-    ),
-    // r191: the web accounts, widened. He asked for the largest practical set rather than five — each of these is a
-    // site a person already has an account on, opened in its own tab, with every tab feature working the same way.
-    // The URLs are the sites' public chat entry points; none of them could be opened from here (no network on this
-    // box), so the first one he tries is the first real check.
-    GROK(
-        id = "grok",
-        label = "Grok",
-        homeUrl = "https://grok.com",
-        freshChatUrl = "https://grok.com/",
-        accentColor = Color(0xFF1D1D1F)
-    ),
-    PERPLEXITY(
-        id = "perplexity",
-        label = "Perplexity",
-        homeUrl = "https://www.perplexity.ai",
-        freshChatUrl = "https://www.perplexity.ai/",
-        accentColor = Color(0xFF20808D)
-    ),
-    COPILOT(
-        id = "copilot",
-        label = "Copilot",
-        homeUrl = "https://copilot.microsoft.com",
-        freshChatUrl = "https://copilot.microsoft.com/",
-        accentColor = Color(0xFF0078D4)
-    ),
-    MISTRAL(
-        id = "mistral",
-        label = "Le Chat",
-        homeUrl = "https://chat.mistral.ai",
-        freshChatUrl = "https://chat.mistral.ai/chat",
-        accentColor = Color(0xFFFF7000)
-    ),
-    QWEN(
-        id = "qwen",
-        label = "Qwen Chat",
-        homeUrl = "https://chat.qwen.ai",
-        freshChatUrl = "https://chat.qwen.ai/",
-        accentColor = Color(0xFF615CED)
-    ),
-    KIMI(
-        id = "kimi",
-        label = "Kimi",
-        homeUrl = "https://www.kimi.com",
-        freshChatUrl = "https://www.kimi.com/",
-        accentColor = Color(0xFF0F172A)
-    ),
-    ZAI(
-        id = "zai",
-        label = "Z.ai (GLM)",
-        homeUrl = "https://chat.z.ai",
-        freshChatUrl = "https://chat.z.ai/",
-        accentColor = Color(0xFF0EA5E9)
-    ),
-    POE(
-        id = "poe",
-        label = "Poe",
-        homeUrl = "https://poe.com",
-        freshChatUrl = "https://poe.com/",
-        accentColor = Color(0xFF5D3FD3)
-    ),
-    YOU(
-        id = "you",
-        label = "You.com",
-        homeUrl = "https://you.com",
-        freshChatUrl = "https://you.com/",
-        accentColor = Color(0xFF7C3AED)
-    ),
-    PI(
-        id = "pi",
-        label = "Pi",
-        homeUrl = "https://pi.ai",
-        freshChatUrl = "https://pi.ai/talk",
-        accentColor = Color(0xFF10B981)
-    ),
-    HUGGINGCHAT(
-        id = "huggingchat",
-        label = "HuggingChat",
-        homeUrl = "https://huggingface.co/chat",
-        freshChatUrl = "https://huggingface.co/chat/",
-        accentColor = Color(0xFFEAB308)
-    ),
-    CEREBRAS(
-        id = "cerebras",
-        label = "Cerebras Chat",
-        homeUrl = "https://cloud.cerebras.ai",
-        freshChatUrl = "https://cloud.cerebras.ai/",
-        accentColor = Color(0xFFF97316)
-    ),
-    OPENROUTER_CHAT(
-        id = "openrouter-chat",
-        label = "OpenRouter Chat",
-        homeUrl = "https://openrouter.ai/chat",
-        freshChatUrl = "https://openrouter.ai/chat",
-        accentColor = Color(0xFF6366F1)
-    ),
-    META_AI(
-        id = "meta-ai",
-        label = "Meta AI",
-        homeUrl = "https://www.meta.ai",
-        freshChatUrl = "https://www.meta.ai/",
-        accentColor = Color(0xFF0064E0)
-    ),
-    PHIND(
-        id = "phind",
-        label = "Phind",
-        homeUrl = "https://www.phind.com",
-        freshChatUrl = "https://www.phind.com/",
-        accentColor = Color(0xFF22D3EE)
-    ),
-    V0(
-        id = "v0",
-        label = "v0",
-        homeUrl = "https://v0.dev",
-        freshChatUrl = "https://v0.dev/chat",
-        accentColor = Color(0xFF111827)
-    );
-
-    companion object {
-        /**
-         * r191: the tabs a first run opens. Every preset is available from the "+" button, but opening all of them
-         * at launch would put twenty-one tabs on a phone bar the first time the app is started — the widenings
-         * would read as a mess rather than as a choice.
-         */
-        val DEFAULT_TABS: List<AiPreset> = listOf(CHATGPT, CLAUDE, GEMINI)
-    }
-}
+// r261: the enum that used to sit here is gone. A tab's provider is a `ProviderEntry` from the bundled catalog,
+// and its `id` is the identity - the same string `scraper_profiles.json` uses, the same string a saved session
+// stores, and the same string the provider drawer draws. The enum was a second list of the same twenty-one
+// providers, kept in step by hand; the catalog is the only list now, so a provider added there opens without
+// touching this file.
 
 enum class NavigationLayoutMode {
     BOTTOM_BAR,
@@ -287,9 +121,13 @@ fun formatCooldownRemaining(
 
 data class TabUiState(
     val tabId: String,
-    val preset: AiPreset,
-    val customLabel: String = "${preset.label} #1",
-    val currentUrl: String = preset.homeUrl,
+    /**
+     * r261: the provider this tab is, as the catalog describes it. [ProviderEntry.id] is the identity; everything
+     * else on the entry (label, URLs, accent, icon, quota flag) is data the tab reads rather than carries.
+     */
+    val provider: ProviderEntry,
+    val customLabel: String = "${provider.label} #1",
+    val currentUrl: String = provider.url,
     val title: String = customLabel,
     val progress: Int = 0,
     val isLoading: Boolean = false,
@@ -298,7 +136,7 @@ data class TabUiState(
     val isInitialized: Boolean = false,
     val isBusySummarizing: Boolean = false,
     val isDesktopMode: Boolean = false,
-    val cookiePartitionKey: String = "slot_${preset.id}_$tabId",
+    val cookiePartitionKey: String = "slot_${provider.id}_$tabId",
     val activeChainId: String? = null,
     val nextHopNumber: Int = 1,
     val previousHandoffBrief: String? = null,
@@ -308,21 +146,61 @@ data class TabUiState(
     val liveContextCharCount: Int = 0,
     val restorableDraftText: String? = null,
     val connectionError: WebViewErrorState? = null
+) {
+    companion object {
+        /**
+         * Not a provider: the value a tab carries only when the catalog could not be read at all, so that reading
+         * `activeTab` on a broken build renders an empty bar instead of throwing. Nothing opens from it.
+         */
+        val NONE = TabUiState(
+            tabId = "",
+            provider = ProviderEntry.NONE,
+            customLabel = "",
+            title = ""
+        )
+    }
+}
+
+/**
+ * r295: the bulk-export sheet's state - the rows it shows and the boxes that are checked.
+ *
+ * The rows are built from the same gathered conversations the archive is built from, so the sheet cannot
+ * offer a conversation the export does not have. The conversations themselves stay in the ViewModel: a
+ * row is a few strings, a conversation is its whole Markdown.
+ */
+data class BulkExportSelectionState(
+    val rows: List<com.multiai.browser.data.export.BulkExportRow>,
+    val selected: Set<Long>
+) {
+    val selectedCount: Int get() = selected.size
+}
+
+/**
+ * r292: the handoff the probe interrupted, kept whole so confirming runs the same transfer the tap asked for.
+ */
+data class PendingHandoffTransfer(
+    val targetTabId: String,
+    val startFreshChat: Boolean,
+    val attachRawMd: Boolean,
+    val autoSend: Boolean,
+    val gate: com.multiai.browser.scraper.HandoffGate
 )
 
 data class BrowserUiState(
-    val tabOrder: List<String> = AiPreset.DEFAULT_TABS.map { "${it.id}-1" },
-    val activeTabId: String = "chatgpt-1",
+    // r261: empty until [initial] builds the first-run tabs from the catalog. A bare BrowserUiState is the state
+    // before the provider list is known, not a state the app runs in.
+    val tabOrder: List<String> = emptyList(),
+    val activeTabId: String = "",
     val activeTopicId: String = "topic-a",
     val topics: List<TopicWorkspaceUiState> = listOf(
         TopicWorkspaceUiState(
             topicId = "topic-a",
             title = "Topic A",
-            activeAccountSlotId = "chatgpt-1",
-            lastChatUrl = AiPreset.CHATGPT.homeUrl
+            activeAccountSlotId = "",
+            lastChatUrl = ""
         )
     ),
-    val activePoolTabIds: List<String> = listOf("chatgpt-1"),
+    val activePoolTabIds: List<String> = emptyList(),
     val evictedPoolCount: Int = 0,
     val layoutMode: NavigationLayoutMode = NavigationLayoutMode.BOTTOM_BAR,
     val isExtracting: Boolean = false,
@@ -332,12 +210,16 @@ data class BrowserUiState(
     /** Manual capture is running: the user is scrolling and turns are landing on disk. */
     val isManualCaptureActive: Boolean = false,
     val manualCaptureTurnCount: Int = 0,
-    val manualCaptureReachedTop: Boolean = false,
     /**
      * The page stopped reporting: it navigated, or the WebView was evicted. What was captured is
      * already on disk, so this is a prompt to save rather than a failure.
      */
     val manualCaptureStalled: Boolean = false,
+    /**
+     * r240: why the running capture was started. The Save control continues that press and names
+     * itself from it, so the button he presses is the button he meant.
+     */
+    val manualCaptureIntent: CaptureIntent? = null,
     val isInjectingHandoff: Boolean = false,
     val injectionStatusMessage: String? = null,
     val isSettingsOpen: Boolean = false,
@@ -357,62 +239,116 @@ data class BrowserUiState(
     val quotaAlert: QuotaAlertState? = null,
     val longChatAlert: LongChatThresholdAlertState? = null,
     val quickSummaryDialog: QuickSummaryDialogState? = null,
+    /** R04b: a tool call waiting for the user's decision. Null when nothing is waiting. */
+    val pendingToolApproval: PendingToolApproval? = null,
+    /** R05: the last thing the MCP connect attempt said, and the tools it found. */
+    val mcpStatusMessage: String = "",
+    val mcpToolNames: List<String> = emptyList(),
+    /** R05b: the loaded marketplace list, where it was loaded from, and the sentence about the last attempt. */
+    val mcpMarketEntries: List<com.multiai.browser.scraper.McpMarketEntry> = emptyList(),
+    val mcpMarketCatalogUrl: String = "",
+    val mcpMarketStatus: String = "",
+    /** R08: every stored memory, newest first, and the sentence about the last action on one. */
+    val memories: List<com.multiai.browser.data.local.MemoryEntity> = emptyList(),
+    val memoryStatus: String = "",
     val summarizationError: SummarizationErrorState? = null,
     val latestHandoffReady: HandoffReadyEvent? = null,
     val showTargetPicker: Boolean = false,
+    /**
+     * r292: a handoff waiting for a tap because the app cannot promise the brief fits. Null when nothing is
+     * waiting. The verdict inside is the probe's own, so the dialog prints the sentence it produced.
+     */
+    val handoffFitWarning: PendingHandoffTransfer? = null,
+    /** r295: the bulk-export selection sheet, or null when it is closed. */
+    val bulkExportSelection: BulkExportSelectionState? = null,
     val activeHandoffBanner: ActiveHandoffBannerState? = null,
     val autoAttachRawMdOnFileChooser: Boolean = false,
     val hasPendingFileChooserPrompt: Boolean = false,
     // ── r214: fan-out ────────────────────────────────────────────────────────
     // One question to several tabs at once, then the answers read back side by side. Kept in the
     // UI state rather than in the dialog so a rotation mid-send does not lose the targets.
-    val showFanOutDialog: Boolean = false,
-    val fanOutPrompt: String = "",
-    val fanOutTargetIds: Set<String> = emptySet(),
-    val fanOutSentTabIds: Set<String> = emptySet(),
-    val isFanOutSending: Boolean = false,
-    val showFanOutCompare: Boolean = false,
-    val isFanOutComparing: Boolean = false,
-    val fanOutResults: List<FanOutAnswer> = emptyList(),
     // r217: second opinion — this tab's answer, handed to another tab to be criticised.
     val showSecondOpinionDialog: Boolean = false,
     val secondOpinionSourceTabId: String? = null,
     val secondOpinionTargetTabId: String? = null,
     val isSecondOpinionSending: Boolean = false,
+    // ── r354: compare view ───────────────────────────────────────────────────
+    // One prompt, two tabs, read side by side. The session lives in the state so a rotation mid-send keeps
+    // what has already come back.
+    val showCompareDialog: Boolean = false,
+    val comparePrompt: String = "",
+    val compareLeftProviderId: String? = null,
+    val compareRightProviderId: String? = null,
+    val compareStartFresh: Boolean = true,
+    val compareSession: com.multiai.browser.data.compare.CompareSession? = null,
+    val isComparing: Boolean = false,
+    // ── Broadcast results & Find-in-Page ────────────────────────────────────
+    val latestBroadcastRun: com.multiai.browser.data.export.BroadcastRun? = null,
+    val showBroadcastResultsDialog: Boolean = false,
+    val findInPageOpen: Boolean = false,
+    val findInPageQuery: String = "",
+    val findInPageMatchIndex: Int = 0,
+    val findInPageMatchTotal: Int = 0,
+    // ── r355: share as a public link ─────────────────────────────────────────
+    // The document is built before the dialog opens, so the confirm can name exactly what would leave.
+    val showShareDialog: Boolean = false,
+    val shareDocument: com.multiai.browser.data.share.ShareDocument? = null,
     // r218: the page is being scrolled by the app, not by the user, while a capture is running.
     val isAutoScrolling: Boolean = false,
     /** r218: the setting behind [isAutoScrolling]; off hides the menu entry and refuses the action. */
     val autoScrollCaptureEnabled: Boolean = true,
-    val tabs: Map<String, TabUiState> = AiPreset.DEFAULT_TABS.associate { preset ->
-        val slotId = "${preset.id}-1"
-        slotId to TabUiState(
-            tabId = slotId,
-            preset = preset,
-            customLabel = "${preset.label} #1"
-        )
-    }
+    val tabs: Map<String, TabUiState> = emptyMap()
 ) {
     val activeTab: TabUiState
-        get() = tabs[activeTabId] ?: tabs.values.first()
+        get() = tabs[activeTabId] ?: tabs.values.firstOrNull() ?: TabUiState.NONE
 
     val activeTopic: TopicWorkspaceUiState
         get() = topics.firstOrNull { it.topicId == activeTopicId } ?: topics.first()
 
     val orderedTabs: List<TabUiState>
         get() = tabOrder.mapNotNull { tabs[it] }
+
+    companion object {
+        /**
+         * r191, kept: the tabs a first run opens. Every provider is available from the drawer, but opening all
+         * twenty-four at launch would put twenty-four tabs on a phone bar the first time the app is started.
+         */
+        val DEFAULT_PROVIDER_IDS: List<String> = listOf("chatgpt", "claude", "gemini")
+
+        /**
+         * r261: the state the app starts in, built from the catalog rather than from a second list of constants.
+         * A missing provider id is skipped rather than crashing, and an empty catalog produces the empty state,
+         * which the screen shows as an empty browser.
+         */
+        fun initial(catalog: ProviderCatalog?): BrowserUiState {
+            val providers = DEFAULT_PROVIDER_IDS.mapNotNull { id -> catalog?.byId(id) }
+            if (providers.isEmpty()) return BrowserUiState()
+
+            val tabs = LinkedHashMap<String, TabUiState>()
+            providers.forEach { provider ->
+                val slotId = "${provider.id}-1"
+                tabs[slotId] = TabUiState(
+                    tabId = slotId,
+                    provider = provider,
+                    customLabel = "${provider.label} #1"
+                )
+            }
+            val firstSlotId = tabs.keys.first()
+            return BrowserUiState(
+                tabOrder = tabs.keys.toList(),
+                activeTabId = firstSlotId,
+                topics = listOf(
+                    TopicWorkspaceUiState(
+                        topicId = "topic-a",
+                        title = "Topic A",
+                        activeAccountSlotId = firstSlotId,
+                        lastChatUrl = providers.first().url
+                    )
+                ),
+                activePoolTabIds = listOf(firstSlotId),
+                tabs = tabs
+            )
+        }
+    }
 }
 
-/**
- * r214: one tab's answer inside a fan-out comparison.
- *
- * [text] is the transcript markdown the extractor produced for that tab, trimmed for display;
- * [error] is set when that tab produced nothing readable. Exactly one of the two is meaningful, and
- * [error] is never a substitute for a page that simply had no answer yet.
- */
-data class FanOutAnswer(
-    val tabId: String,
-    val label: String,
-    val presetId: String,
-    val text: String,
-    val error: String? = null
-)

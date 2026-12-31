@@ -28,7 +28,20 @@ class TranscriptStreamBridge {
         val writer: BufferedWriter
     ) {
         var turns: Int = 0
+        /**
+         * r312: turns the page handed over that could not be read. A turn whose text came back empty after
+         * the speaker label was stripped is not a turn this app can write, but the page counted it, and the
+         * difference between "the page found 12" and "the file holds 9" has to be visible somewhere other
+         * than a field nobody reads.
+         */
+        var rejectedTurns: Int = 0
         var codeBlocks: Int = 0
+        /**
+         * r390: how many of each kind of part the turns hold, counted as they arrive. The spool keeps the rendered
+         * body only, so the header cannot be computed from it afterwards; the count is taken here, where the parsed
+         * message still exists, and travels out on [Summary].
+         */
+        val partCounts = LinkedHashMap<String, Int>()
         var bytesWritten: Long = 0
         var preview: String = ""
         var error: String? = null
@@ -38,7 +51,11 @@ class TranscriptStreamBridge {
     data class Summary(
         val file: File,
         val turns: Int,
+        /** r312: turns the page delivered that this app could not read into a block. */
+        val rejectedTurns: Int,
         val codeBlocks: Int,
+        /** r390: the header's Parts line for what this session wrote, or null when the turns carry no parts. */
+        val partsNote: String?,
         val bytesWritten: Long,
         val previewText: String,
         val error: String?
@@ -63,6 +80,7 @@ class TranscriptStreamBridge {
         val message = TranscriptExtractor.parseStreamedTurn(turnJson)
         if (message == null) {
             session.error = "turn_parse_failed"
+            session.rejectedTurns += 1
             return
         }
         val body = TranscriptExtractor.formatTurnBody(message)
@@ -79,6 +97,9 @@ class TranscriptStreamBridge {
             session.writer.write(block)
             session.turns += 1
             session.codeBlocks += message.segments.count { it.type == "code" }
+            for (segment in message.segments) {
+                session.partCounts[segment.type] = (session.partCounts[segment.type] ?: 0) + 1
+            }
             if (session.preview.length < 500) {
                 val room = 500 - session.preview.length
                 session.preview += body.take(room)
@@ -104,7 +125,9 @@ class TranscriptStreamBridge {
         return Summary(
             file = session.file,
             turns = session.turns,
+            rejectedTurns = session.rejectedTurns,
             codeBlocks = session.codeBlocks,
+            partsNote = TranscriptExtractor.partsNoteForCounts(session.partCounts),
             bytesWritten = session.bytesWritten,
             previewText = session.preview,
             error = session.error

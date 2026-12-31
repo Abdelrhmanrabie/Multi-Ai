@@ -244,6 +244,16 @@ object DiagnosticRecorder {
                 val content = buildString {
                     append(entryCapNote(droppedEntries.get()))
                     append(logBuffer.joinToString(""))
+                    // r384: the capture ledger is written whether or not recording is on, so it is appended here
+                    // too - this file is what the person sends, and "the instant read did not answer" is the
+                    // question the last two reports were about.
+                    append("\n\n========== CAPTURE ROUTES ==========\n\n")
+                    append(
+                        CaptureRouteLedger.read(context).ifBlank {
+                            "No capture attempt recorded yet. Every capture press writes one line here, " +
+                                "whether or not recording is on.\n"
+                        }
+                    )
                     append("\n\n========== APP PROCESS LOGCAT ==========\n\n")
 
                     // Append logcat from app's own process (no permissions required)

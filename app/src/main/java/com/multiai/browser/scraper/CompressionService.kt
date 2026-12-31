@@ -68,7 +68,12 @@ data class CompressionResult(
 
 data class ConnectionTestResult(
     val ok: Boolean,
-    val message: String
+    val message: String,
+    /**
+     * R14: the typed failure when [ok] is false, so a caller can branch without parsing the sentence.
+     * Null on success and on a failure that had no HTTP status at all.
+     */
+    val kind: LlmFailureKind? = null
 )
 
 sealed class SupportedModelsResult {
@@ -132,7 +137,47 @@ class CompressionService(
      * What the app has learned about each provider. Its only job here is order: a provider that refused a minute
      * ago is tried after the ones that have not (r160).
      */
-    private val providerCooldowns: com.multiai.browser.data.settings.ProviderCooldowns? = null
+    private val providerCooldowns: com.multiai.browser.data.settings.ProviderCooldowns? = null,
+    /**
+     * The tools this request may offer the model, resolved at request time.
+     *
+     * A provider rather than a fixed registry since R05: MCP tools are discovered after the service is
+     * constructed, so a value captured at construction would never contain them. Reference for the registry
+     * itself: OmniAndroid `tools/ToolRegistry.kt:22` `wireJson()` and `:24` `executorFor`.
+     */
+    private val toolsProvider: () -> ToolRegistry = { ToolRegistry.EMPTY },
+    /**
+     * Called with a tool call the model asked for, so it can be recorded and shown.
+     *
+     * Recording and telling the user is all that happens: there is no executor in this build, and the call
+     * is not retried. Reference: OmniAndroid `ui/chat/ChatTurnState.kt:39` `AwaitingApproval`, reached from
+     * `ChatTurnEngine`; OmniRoute `src/lib/guardrails/agentGuard/enforcement.ts:29`
+     * `decideAgentEnforcement`, where a decision is a value and acting on it is a separate step.
+     */
+    private val onToolCallPending: ((PendingToolApproval, Int) -> Unit)? = null,
+    /**
+     * What the app has been told about each tool. Default ASK: the sheet is the normal path.
+     *
+     * Reference: OmniAndroid `tools/ToolPermission.kt:22` `ToolPermissionStore` read at
+     * `ui/chat/ChatTurnEngine.kt:156`.
+     */
+    private val permissionStore: ToolPermissionStore? = null,
+    /**
+     * Asks the user and suspends the request until they answer. Null means the app has no sheet wired, and
+     * a call then ends the request with the waiting line instead of running.
+     *
+     * Reference: OmniAndroid `ui/chat/ChatTurnEngine.kt:151` `approve: suspend (ToolCall, String) -> Boolean`.
+     */
+    private val approvalGate: ToolApprovalGate? = null,
+    /**
+     * R08: the memory block for a request, or empty when nothing matches.
+     *
+     * A provider rather than a string because the block depends on the prompt being sent, and a provider
+     * rather than a dependency because this service must stay testable without a database. The block is
+     * appended to the system prompt in [invokeLlm], the one place both provider formats pass through.
+     * Reference: OmniAndroid `data/memory/MemoryService.kt:114` `contextFor(query)`.
+     */
+    private val memoryContextProvider: (suspend (String) -> String)? = null
 ) {
     suspend fun compressTranscript(
         markdownTranscript: String,
@@ -217,6 +262,12 @@ class CompressionService(
                 message = "Missing External API Base URL."
             )
         }
+        // r335: free-only mode is a promise about requests leaving the app, and this is a request. The failover
+        // chain has always asked freeOnlyRefusal; these two paths did not, so a test or a model list could reach a
+        // paid provider with the switch on.
+        CompressionSettings.freeOnlyRefusal(trimmedBase, settings.freeOnlyMode)?.let { refusal ->
+            return@withContext ConnectionTestResult(ok = false, message = refusal)
+        }
         if (settings.apiKey.isBlank() && !isLoopbackHost(trimmedBase)) {
             return@withContext ConnectionTestResult(
                 ok = false,
@@ -254,12 +305,13 @@ class CompressionService(
                 onProviderRefused?.invoke(trimmedBase, refusal, retryAfter)
             }
             val detail = e.localizedMessage?.takeIf { it.isNotBlank() } ?: "Connection test failed."
-            val headline = when (refusal) {
-                402, 403 -> "This provider is out of quota. "
-                429 -> "This provider is rate limiting. "
-                else -> ""
-            }
-            ConnectionTestResult(ok = false, message = headline + detail)
+            // R14: the sentence is unchanged to the character; what is new is the typed kind beside it and
+            // the typed failure a caller can read later. Reference: OmniRoute open-sse/config/errorConfig.ts:6
+            // ConfiguredErrorReason and :207 getErrorInfo.
+            val kind = refusal?.let { LlmErrorMap.kindForStatus(it) }
+            val headline = kind?.let { LlmErrorMap.headline(it) }.orEmpty()
+            lastTypedFailure = refusal?.let { LlmErrorMap.forStatus(it, retryAfterScheduleMsOf(e)) }
+            ConnectionTestResult(ok = false, message = headline + detail, kind = kind)
         }
     }
 
@@ -274,9 +326,138 @@ class CompressionService(
         return testConnection(settings)
     }
 
+    /**
+     * Asks the configured provider which models it offers. This is the producer [SupportedModelsResult]
+     * never had: before this round the settings screen's "Fetch Supported Models" button echoed the
+     * configured string back, so a model a provider shipped after the build could not be discovered here.
+     *
+     * Reference shape: OmniAndroid `proxy/ModelSyncManager.kt:65` `syncModelsForAccount` returns a result
+     * object instead of throwing, and OmniRoute `src/lib/providerModels/bulkModelSync.ts:15`
+     * `canBulkSyncProvider` decides per provider whether asking makes sense — which here is the web-tab
+     * branch below: that mode has no listing endpoint to ask.
+     */
+    suspend fun listModels(settings: CompressionSettings): SupportedModelsResult = withContext(Dispatchers.IO) {
+        if (settings.summarizationMode == SummarizationMode.WEB_TAB_SUMMARIZER) {
+            return@withContext SupportedModelsResult.Error(
+                "Web-Tab AI has no model list to fetch: the provider's own page picks the model."
+            )
+        }
+        val trimmedBase = settings.baseUrl.trim()
+        if (trimmedBase.isBlank()) {
+            return@withContext SupportedModelsResult.Error("Missing External API Base URL.")
+        }
+        // r335: the same rule the failover chain asks, on the path that fetches a model list.
+        CompressionSettings.freeOnlyRefusal(trimmedBase, settings.freeOnlyMode)?.let { refusal ->
+            return@withContext SupportedModelsResult.Error(refusal)
+        }
+        if (settings.apiKey.isBlank() && !isLoopbackHost(trimmedBase)) {
+            return@withContext SupportedModelsResult.Error(
+                "API key is required to list models on $trimmedBase."
+            )
+        }
+        try {
+            when (settings.providerFormat) {
+                LlmProviderFormat.OPENAI_COMPATIBLE -> listOpenAiCompatibleModels(settings)
+                LlmProviderFormat.GEMINI_REST -> listGeminiRestModels(settings)
+            }
+        } catch (e: Exception) {
+            SupportedModelsResult.Error(
+                e.localizedMessage?.takeIf { it.isNotBlank() } ?: "Model discovery failed."
+            )
+        }
+    }
+
+    suspend fun listModels(profile: com.multiai.browser.data.settings.ApiProfile): SupportedModelsResult {
+        val settings = com.multiai.browser.data.settings.CompressionSettings(
+            summarizationMode = com.multiai.browser.data.settings.SummarizationMode.EXTERNAL_API,
+            providerFormat = profile.providerFormat,
+            baseUrl = profile.baseUrl,
+            apiKey = profile.apiKey,
+            modelName = profile.modelName
+        )
+        return listModels(settings)
+    }
+
+    /**
+     * The listing URL is derived from the base URL, not configured separately: the same base that serves
+     * `/chat/completions` serves `/models` on every OpenAI-compatible gateway this app talks to. Same
+     * derivation as OmniAndroid `proxy/ModelSyncManager.kt:809` `deriveModelsUrlFromBase`.
+     */
+    private fun listOpenAiCompatibleModels(settings: CompressionSettings): SupportedModelsResult {
+        val normalizedBase = settings.baseUrl.trim().trimEnd('/')
+        val root = when {
+            normalizedBase.endsWith("/chat/completions") -> normalizedBase.removeSuffix("/chat/completions")
+            normalizedBase.endsWith("/completions") -> normalizedBase.removeSuffix("/completions")
+            else -> normalizedBase
+        }
+        val requestBuilder = Request.Builder().url("$root/models").get()
+        if (settings.apiKey.isNotBlank()) {
+            requestBuilder.header("Authorization", "Bearer ${settings.apiKey}")
+        }
+        val call = httpClient.newCall(requestBuilder.build())
+        activeCall = call
+        call.execute().use { response ->
+            val rawBody = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                return SupportedModelsResult.Error(
+                    "Model list refused (HTTP ${response.code}): ${rawBody.take(160)}"
+                )
+            }
+            val models = ModelDiscovery.parseOpenAiModelList(rawBody)
+            return if (models.isEmpty()) {
+                SupportedModelsResult.Error("The provider answered but listed no models.")
+            } else {
+                SupportedModelsResult.Success(models)
+            }
+        }
+    }
+
+    /**
+     * Gemini lists models under `/v1beta/models` and takes the key in a header, the same way
+     * [callGeminiRest] sends it: a key in a query string ends up in logs and in error text.
+     */
+    private fun listGeminiRestModels(settings: CompressionSettings): SupportedModelsResult {
+        val normalizedBase = settings.baseUrl.trim().trimEnd('/')
+        val requestBuilder = Request.Builder().url("$normalizedBase/v1beta/models").get()
+        if (settings.apiKey.isNotBlank()) {
+            requestBuilder.header("x-goog-api-key", settings.apiKey)
+        }
+        val call = httpClient.newCall(requestBuilder.build())
+        activeCall = call
+        call.execute().use { response ->
+            val rawBody = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                return SupportedModelsResult.Error(
+                    "Model list refused (HTTP ${response.code}): ${rawBody.take(160)}"
+                )
+            }
+            val models = ModelDiscovery.parseGeminiModelList(rawBody)
+            return if (models.isEmpty()) {
+                SupportedModelsResult.Error("The provider answered but listed no chat models.")
+            } else {
+                SupportedModelsResult.Success(models)
+            }
+        }
+    }
+
 
     @Volatile
     private var activeCall: okhttp3.Call? = null
+
+    /**
+     * R14: the last typed failure this service saw, for a caller that wants to branch.
+     *
+     * Kept beside the exceptions rather than replacing them: every existing throw site keeps its own type
+     * and message, and this is the value the mapping layer produces for the same refusal.
+     */
+    @Volatile
+    private var lastTypedFailure: LlmFailure? = null
+
+    fun lastFailure(): LlmFailure? = lastTypedFailure
+
+    /** The provider's own schedule for a retryable refusal, when it sent one. */
+    private fun retryAfterScheduleMsOf(error: Exception): Long? =
+        (error as? HttpRetryableException)?.retryAfterScheduleMs
 
     /**
      * Aborts the request in flight. Cancelling the Call is what stops a compression that the user
@@ -668,23 +849,31 @@ class CompressionService(
         throw lastError ?: IOException("External API request failed after retry.")
     }
 
-    private fun invokeLlm(
+    private suspend fun invokeLlm(
         systemPrompt: String,
         userPrompt: String,
         settings: CompressionSettings,
         maxOutputTokens: Int,
         forceMaxCompletionTokens: Boolean
     ): String {
+        // R08: memories ride in the system prompt of a request the user already triggered. They are never
+        // sent anywhere else, and a block that does not match the prompt is empty and changes nothing.
+        val memoryBlock = memoryContextProvider?.invoke(userPrompt).orEmpty()
+        val effectiveSystemPrompt = if (memoryBlock.isBlank()) {
+            systemPrompt
+        } else {
+            systemPrompt + "\n\n" + memoryBlock
+        }
         return when (settings.providerFormat) {
             LlmProviderFormat.OPENAI_COMPATIBLE -> callOpenAiCompatible(
-                systemPrompt = systemPrompt,
+                systemPrompt = effectiveSystemPrompt,
                 userPrompt = userPrompt,
                 settings = settings,
                 maxOutputTokens = maxOutputTokens,
                 forceMaxCompletionTokens = forceMaxCompletionTokens
             )
             LlmProviderFormat.GEMINI_REST -> callGeminiRest(
-                systemPrompt = systemPrompt,
+                systemPrompt = effectiveSystemPrompt,
                 userPrompt = userPrompt,
                 settings = settings,
                 maxOutputTokens = maxOutputTokens
@@ -692,7 +881,7 @@ class CompressionService(
         }
     }
 
-    private fun callOpenAiCompatible(
+    private suspend fun callOpenAiCompatible(
         systemPrompt: String,
         userPrompt: String,
         settings: CompressionSettings,
@@ -708,7 +897,7 @@ class CompressionService(
         val effectiveModel = settings.modelName.ifBlank { "gemini-2.5-flash" }
         val useCompletionTokens = forceMaxCompletionTokens || usesMaxCompletionTokens(effectiveModel)
 
-        val payload = JSONObject().apply {
+        val payloadObject = JSONObject().apply {
             put("model", effectiveModel)
             if (!isReasoningOnlyOpenAiModel(effectiveModel)) {
                 put("temperature", 0.1)
@@ -731,17 +920,50 @@ class CompressionService(
                     })
                 }
             )
-        }.toString()
+        }
+        // R04b: declarations go out only when the switch is on. With it off this adds nothing, so the body
+        // is byte-identical to the one R04a sent. R05: the registry is read now, so tools discovered from an
+        // MCP server after construction are declared too.
+        val tools = toolsProvider()
+        ToolWire.appendToolDeclarations(payloadObject, tools, settings.toolCallingEnabled)
+        val json = postOpenAiCompatible(settings, endpoint, payloadObject, useCompletionTokens)
+        val toolCalls = ToolWire.parseOpenAiToolCalls(json)
+        if (toolCalls.isNotEmpty()) {
+            return resolveToolCall(settings, endpoint, payloadObject, useCompletionTokens, toolCalls, tools)
+        }
+        val choices = json.optJSONArray("choices")
+        val content = choices?.optJSONObject(0)
+            ?.optJSONObject("message")
+            ?.optString("content")
+            ?.trim()
+            .orEmpty()
+        if (content.isBlank()) {
+            throw HttpRetryableException("OpenAI-compatible response returned empty message content.")
+        }
+        return content
+    }
 
+    /**
+     * Sends one OpenAI-compatible request and returns the parsed body, mapping a refusal onto the same
+     * exception types the retry loop already understands.
+     *
+     * Extracted in R04b so the follow-up request — the one that carries the tool result — is the same code
+     * as the first request: two copies of this mapping is how a 429 stops being retried on one path only.
+     */
+    private fun postOpenAiCompatible(
+        settings: CompressionSettings,
+        endpoint: String,
+        payloadObject: JSONObject,
+        useCompletionTokens: Boolean
+    ): JSONObject {
+        val payload = payloadObject.toString()
         val requestBuilder = Request.Builder()
             .url(endpoint)
             .header("Content-Type", "application/json")
             .post(payload.toRequestBody(JSON_MEDIA_TYPE))
-
         if (settings.apiKey.isNotBlank()) {
             requestBuilder.header("Authorization", "Bearer ${settings.apiKey}")
         }
-
         val call = httpClient.newCall(requestBuilder.build())
         activeCall = call
         call.execute().use { response ->
@@ -767,18 +989,90 @@ class CompressionService(
                 }
                 throw IOException(msg)
             }
-            val json = JSONObject(rawBody)
-            val choices = json.optJSONArray("choices")
-            val content = choices?.optJSONObject(0)
-                ?.optJSONObject("message")
-                ?.optString("content")
-                ?.trim()
-                .orEmpty()
-            if (content.isBlank()) {
-                throw HttpRetryableException("OpenAI-compatible response returned empty message content.")
-            }
-            return content
+            return JSONObject(rawBody)
         }
+    }
+
+    /**
+     * Asks the user about a call, runs the one tool if they approve, and sends the result back exactly once.
+     *
+     * One round trip is the whole design: after the follow-up answer arrives, a second call is recorded and
+     * ends the request rather than being chained. Reference for the gate and the permission branch:
+     * OmniAndroid `ui/chat/ChatTurnEngine.kt:151` (the suspend approve function) and `:156` (the level
+     * branch), with the policy itself in [ToolCallPolicy] and the one-line description in
+     * [ToolCallSummary].
+     */
+    private suspend fun resolveToolCall(
+        settings: CompressionSettings,
+        endpoint: String,
+        payloadObject: JSONObject,
+        useCompletionTokens: Boolean,
+        toolCalls: List<ToolCall>,
+        tools: ToolRegistry
+    ): String {
+        val first = toolCalls.first()
+        val pending = PendingToolApproval(
+            toolCallId = first.id,
+            toolName = first.name,
+            argumentsJson = first.argumentsJson,
+            providerBaseUrl = settings.baseUrl.trim(),
+            createdAtEpochMs = System.currentTimeMillis()
+        )
+        onToolCallPending?.invoke(pending, toolCalls.size)
+
+        val gate = approvalGate
+            ?: throw ToolCallAwaitingApprovalException(ToolCallSummary.waitingLine(pending, toolCalls.size))
+        val level = permissionStore?.levelFor(first.name) ?: ToolPermissionLevel.ASK
+        val verdict = ToolCallPolicy.verdictFor(level, first.name, tools)
+        when (verdict.decision) {
+            ToolPolicyDecision.REFUSE -> throw ToolCallDeniedException(verdict.reason)
+            ToolPolicyDecision.ASK_USER -> {
+                if (gate.decide(pending) == ToolApprovalDecision.DENIED) {
+                    throw ToolCallDeniedException(
+                        "You declined " + first.name + ", so it did not run and no summary was made."
+                    )
+                }
+            }
+            ToolPolicyDecision.ALLOW -> Unit
+        }
+
+        val executor = tools.executorFor(first.name)
+            ?: throw ToolCallDeniedException("There is no tool called \"" + first.name + "\".")
+        val result = try {
+            executor.execute(first)
+        } catch (cancellation: kotlinx.coroutines.CancellationException) {
+            throw cancellation
+        } catch (t: Throwable) {
+            ToolResult.failure(first, first.name + " failed: " + (t.message ?: t.javaClass.simpleName))
+        }
+
+        ToolWire.appendToolResult(payloadObject, first, result)
+        val followUp = postOpenAiCompatible(settings, endpoint, payloadObject, useCompletionTokens)
+        val again = ToolWire.parseOpenAiToolCalls(followUp)
+        if (again.isNotEmpty()) {
+            val next = PendingToolApproval(
+                toolCallId = again.first().id,
+                toolName = again.first().name,
+                argumentsJson = again.first().argumentsJson,
+                providerBaseUrl = settings.baseUrl.trim(),
+                createdAtEpochMs = System.currentTimeMillis()
+            )
+            onToolCallPending?.invoke(next, again.size)
+            throw ToolCallAwaitingApprovalException(
+                ToolCallSummary.waitingLine(next, again.size) +
+                    " It is recorded and not chained: this build does one round trip."
+            )
+        }
+        val content = followUp.optJSONArray("choices")
+            ?.optJSONObject(0)
+            ?.optJSONObject("message")
+            ?.optString("content")
+            ?.trim()
+            .orEmpty()
+        if (content.isBlank()) {
+            throw HttpRetryableException("OpenAI-compatible follow-up returned empty message content.")
+        }
+        return content
     }
 
     private fun callGeminiRest(
@@ -1392,10 +1686,13 @@ Do not omit concrete code, endpoints, schemas, decisions, or constraints."""
                     "button[data-testid*='send' i]",
                     "[role='button'][aria-label*='Send' i]",
                     "[role='button'][data-testid*='send' i]",
+                    "button#send-button",
+                    "button[aria-label*='Ask' i]",
                     "button[type='submit']",
                     ".send-button",
                     "button[aria-label*='Submit' i]",
-                    "mat-icon[fonticon='send']"
+                    "mat-icon[fonticon='send']",
+                    "svg[aria-label*='Send' i]"
                   ];
                   var clickedBtn = false;
                   var disabledSendFound = false;
@@ -1403,12 +1700,13 @@ Do not omit concrete code, endpoints, schemas, decisions, or constraints."""
                     var rawBtns = queryAllDeep(btnSelectors[b]);
                     for (var k = 0; k < rawBtns.length; k++) {
                       var candidate = rawBtns[k];
-                      var sendBtn = (candidate && candidate.closest && candidate.tagName && candidate.tagName.toLowerCase() === 'mat-icon')
-                        ? (candidate.closest('button') || candidate)
+                      var tag = (candidate && candidate.tagName) ? candidate.tagName.toLowerCase() : '';
+                      var sendBtn = (tag === 'mat-icon' || tag === 'svg')
+                        ? (candidate.closest ? (candidate.closest("button, [role='button']") || candidate) : candidate)
                         : candidate;
                       if (!sendBtn) continue;
-                      var meta = ((sendBtn.getAttribute('aria-label') || '') + ' ' + (sendBtn.getAttribute('data-testid') || '') + ' ' + (sendBtn.className || '')).toLowerCase();
-                      if (/\bstop\b|\bcancel\b|\babort\b/.test(meta)) continue;
+                      var meta = ((sendBtn.getAttribute('aria-label') || '') + ' ' + (sendBtn.getAttribute('data-testid') || '') + ' ' + (sendBtn.id || '') + ' ' + (sendBtn.className || '')).toLowerCase();
+                      if (/\b(stop|cancel|abort|attach|mic|dictate|voice)\b/.test(meta)) continue;
                       var rect = sendBtn.getBoundingClientRect ? sendBtn.getBoundingClientRect() : { width: 1, height: 1 };
                       if (rect.width <= 0 || rect.height <= 0) continue;
                       var style = (typeof window.getComputedStyle === 'function') ? window.getComputedStyle(sendBtn) : null;

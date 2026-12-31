@@ -1,0 +1,2912 @@
+{
+  "version": 3,
+  "source": {
+    "name": "aihub ais.json",
+    "url": "https://silentcoderhere.github.io/aihub-config-data/ais.json",
+    "repo": "https://github.com/foss-aihub/AIHub",
+    "commit": "521dd10aa9aec2cf5e5935bed377d48188f5bf13",
+    "licence": "GPL-3.0",
+    "entries": 162
+  },
+  "groupOrder": [
+    "chatbot",
+    "music generator",
+    "voice generator",
+    "video generator",
+    "writing helper",
+    "research assistant",
+    "translator",
+    "presentation maker",
+    "image generator",
+    "many in one",
+    "ours only"
+  ],
+  "entries": [
+    {
+      "id": "duckai",
+      "label": "Duck AI",
+      "url": "https://duck.ai",
+      "freshUrl": "https://duck.ai/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "friendly",
+      "loginRequired": false,
+      "bestFor": [
+        "private chat",
+        "image gen",
+        "pdf chat"
+      ],
+      "strictQuota": false,
+      "profileId": "duckai",
+      "iconKey": "whatshot"
+    },
+    {
+      "id": "venice",
+      "label": "Venice",
+      "url": "https://venice.ai/chat",
+      "freshUrl": "https://venice.ai/chat/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "friendly",
+      "loginRequired": false,
+      "bestFor": [
+        "uncensored chat",
+        "creative writing",
+        "privacy"
+      ],
+      "strictQuota": false,
+      "profileId": "venice"
+    },
+    {
+      "id": "grok",
+      "label": "Grok",
+      "url": "https://grok.com",
+      "freshUrl": "https://grok.com/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "avoid",
+      "loginRequired": true,
+      "bestFor": [
+        "coding",
+        "research",
+        "brainstorming"
+      ],
+      "strictQuota": false,
+      "profileId": "grok"
+    },
+    {
+      "id": "lumo",
+      "label": "Lumo",
+      "url": "https://lumo.proton.me",
+      "freshUrl": "https://lumo.proton.me/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "friendly",
+      "loginRequired": true,
+      "bestFor": [
+        "private chat",
+        "secure AI",
+        "assistance"
+      ],
+      "strictQuota": false,
+      "profileId": "lumo"
+    },
+    {
+      "id": "deepseek",
+      "label": "Deepseek",
+      "url": "https://chat.deepseek.com",
+      "freshUrl": "https://chat.deepseek.com/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "avoid",
+      "loginRequired": true,
+      "bestFor": [
+        "coding",
+        "reasoning",
+        "technical"
+      ],
+      "strictQuota": false,
+      "profileId": "deepseek",
+      "iconKey": "search"
+    },
+    {
+      "id": "chatgpt",
+      "label": "ChatGPT",
+      "url": "https://chatgpt.com",
+      "freshUrl": "https://chatgpt.com/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "avoid",
+      "loginRequired": true,
+      "bestFor": [
+        "writing",
+        "coding",
+        "research"
+      ],
+      "strictQuota": false,
+      "profileId": "chatgpt"
+    },
+    {
+      "id": "gemini",
+      "label": "Gemini",
+      "url": "https://gemini.google.com",
+      "freshUrl": "https://gemini.google.com/app",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "avoid",
+      "loginRequired": true,
+      "bestFor": [
+        "multimodal",
+        "writing",
+        "research"
+      ],
+      "strictQuota": false,
+      "profileId": "gemini",
+      "iconKey": "auto-awesome"
+    },
+    {
+      "id": "google-ai-studio",
+      "label": "Google Ai Studio",
+      "url": "https://aistudio.google.com",
+      "freshUrl": "https://aistudio.google.com/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "avoid",
+      "loginRequired": true,
+      "bestFor": [
+        "prompt engineering",
+        "app building",
+        "experimentation"
+      ],
+      "strictQuota": false,
+      "profileId": "google-ai-studio"
+    },
+    {
+      "id": "claude",
+      "label": "Claude",
+      "url": "https://claude.ai/chat",
+      "freshUrl": "https://claude.ai/new",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "avoid",
+      "loginRequired": true,
+      "bestFor": [
+        "writing",
+        "coding",
+        "analysis"
+      ],
+      "strictQuota": true,
+      "profileId": "claude",
+      "iconKey": "psychology"
+    },
+    {
+      "id": "perplexity",
+      "label": "Perplexity",
+      "url": "https://www.perplexity.ai",
+      "freshUrl": "https://www.perplexity.ai/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "avoid",
+      "loginRequired": true,
+      "bestFor": [
+        "research",
+        "fact-checking",
+        "summarization"
+      ],
+      "strictQuota": false,
+      "profileId": "perplexity"
+    },
+    {
+      "id": "mistral",
+      "label": "Mistral",
+      "url": "https://chat.mistral.ai",
+      "freshUrl": "https://chat.mistral.ai/chat",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "friendly",
+      "loginRequired": true,
+      "bestFor": [
+        "coding",
+        "research",
+        "writing"
+      ],
+      "strictQuota": false,
+      "profileId": "mistral"
+    },
+    {
+      "id": "blackbox",
+      "label": "Blackbox",
+      "url": "https://app.blackbox.ai",
+      "freshUrl": "https://app.blackbox.ai/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "friendly",
+      "loginRequired": false,
+      "bestFor": [
+        "coding",
+        "debugging",
+        "development"
+      ],
+      "strictQuota": false,
+      "profileId": "blackbox"
+    },
+    {
+      "id": "copilot",
+      "label": "Copilot",
+      "url": "https://copilot.microsoft.com",
+      "freshUrl": "https://copilot.microsoft.com/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "productivity",
+        "research",
+        "creative"
+      ],
+      "strictQuota": false,
+      "profileId": "copilot"
+    },
+    {
+      "id": "brave",
+      "label": "Brave",
+      "url": "https://search.brave.com/ask",
+      "freshUrl": "https://search.brave.com/ask/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "friendly",
+      "loginRequired": false,
+      "bestFor": [
+        "private search",
+        "research",
+        "chat"
+      ],
+      "strictQuota": false,
+      "profileId": "brave"
+    },
+    {
+      "id": "huggingchat",
+      "label": "HuggingChat",
+      "url": "https://huggingface.co",
+      "freshUrl": "https://huggingface.co/chat/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "open models",
+        "experimentation",
+        "research"
+      ],
+      "strictQuota": false,
+      "profileId": "huggingchat"
+    },
+    {
+      "id": "meta-ai",
+      "label": "Meta AI",
+      "url": "https://www.meta.ai",
+      "freshUrl": "https://www.meta.ai/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "avoid",
+      "loginRequired": true,
+      "bestFor": [
+        "chat",
+        "image gen",
+        "creative"
+      ],
+      "strictQuota": false,
+      "profileId": "meta-ai"
+    },
+    {
+      "id": "euria",
+      "label": "Euria",
+      "url": "https://euria.infomaniak.com",
+      "freshUrl": "https://euria.infomaniak.com/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "friendly",
+      "loginRequired": false,
+      "bestFor": [
+        "private chat",
+        "secure AI",
+        "assistance"
+      ],
+      "strictQuota": false,
+      "profileId": "euria"
+    },
+    {
+      "id": "zai",
+      "label": "Z AI",
+      "url": "https://chat.z.ai",
+      "freshUrl": "https://chat.z.ai/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "avoid",
+      "loginRequired": false,
+      "bestFor": [
+        "chat",
+        "research",
+        "writing"
+      ],
+      "strictQuota": false,
+      "profileId": "zai"
+    },
+    {
+      "id": "h2o-gpte",
+      "label": "H2O GPTe",
+      "url": "https://h2ogpte.genai.h2o.ai",
+      "freshUrl": "https://h2ogpte.genai.h2o.ai/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": false,
+      "bestFor": [
+        "data analysis",
+        "document processing",
+        "business"
+      ],
+      "strictQuota": false,
+      "profileId": "h2o-gpte"
+    },
+    {
+      "id": "dola",
+      "label": "Dola",
+      "url": "https://www.dola.com/chat",
+      "freshUrl": "https://www.dola.com/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "avoid",
+      "loginRequired": false,
+      "bestFor": [
+        "productivity",
+        "research",
+        "daily assistance"
+      ],
+      "strictQuota": false,
+      "profileId": "dola"
+    },
+    {
+      "id": "consensus",
+      "label": "Consensus",
+      "url": "https://consensus.app",
+      "freshUrl": "https://consensus.app/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "avoid",
+      "loginRequired": false,
+      "bestFor": [
+        "academic search",
+        "evidence synthesis",
+        "research"
+      ],
+      "strictQuota": false,
+      "profileId": "consensus"
+    },
+    {
+      "id": "pllum",
+      "label": "PLLuM",
+      "url": "https://pllum.clarin-pl.eu",
+      "freshUrl": "https://pllum.clarin-pl.eu/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "avoid",
+      "loginRequired": false,
+      "bestFor": [
+        "Polish language",
+        "chat",
+        "research"
+      ],
+      "strictQuota": false,
+      "profileId": "pllum"
+    },
+    {
+      "id": "gpai",
+      "label": "GPai",
+      "url": "https://gpai.app",
+      "freshUrl": "https://gpai.app/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "avoid",
+      "loginRequired": false,
+      "bestFor": [
+        "chat",
+        "writing",
+        "research"
+      ],
+      "strictQuota": false,
+      "profileId": "gpai"
+    },
+    {
+      "id": "public-ai",
+      "label": "Public AI",
+      "url": "https://publicai.co/chat",
+      "freshUrl": "https://publicai.co/chat/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "neutral",
+      "loginRequired": false,
+      "bestFor": [
+        "open access",
+        "research",
+        "chat"
+      ],
+      "strictQuota": false,
+      "profileId": "public-ai"
+    },
+    {
+      "id": "arena",
+      "label": "Arena",
+      "url": "https://arena.ai",
+      "freshUrl": "https://arena.ai/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "avoid",
+      "loginRequired": false,
+      "bestFor": [
+        "model comparison",
+        "benchmarking",
+        "chat"
+      ],
+      "strictQuota": false,
+      "profileId": "arena"
+    },
+    {
+      "id": "openrouter-chat",
+      "label": "OpenRouter Chat",
+      "url": "https://openrouter.ai/chat",
+      "freshUrl": "https://openrouter.ai/chat",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "friendly",
+      "loginRequired": true,
+      "bestFor": [
+        "multi-model",
+        "routing",
+        "developer"
+      ],
+      "strictQuota": false,
+      "profileId": "openrouter-chat"
+    },
+    {
+      "id": "miromind-ai",
+      "label": "MiroMind AI",
+      "url": "https://dr.miromind.ai",
+      "freshUrl": "https://dr.miromind.ai/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "neutral",
+      "loginRequired": false,
+      "bestFor": [
+        "chat",
+        "writing",
+        "productivity"
+      ],
+      "strictQuota": false,
+      "profileId": "miromind-ai"
+    },
+    {
+      "id": "you",
+      "label": "YouAI",
+      "url": "https://you.com/?tbm=youchat&fromSearchBar=true&chatMode=default",
+      "freshUrl": "https://you.com/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "search",
+        "research",
+        "personalized"
+      ],
+      "strictQuota": false,
+      "profileId": "you"
+    },
+    {
+      "id": "together-ai",
+      "label": "Together AI",
+      "url": "https://chat.together.ai",
+      "freshUrl": "https://chat.together.ai/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "avoid",
+      "loginRequired": false,
+      "bestFor": [
+        "open models",
+        "experimentation",
+        "research"
+      ],
+      "strictQuota": false,
+      "profileId": "together-ai"
+    },
+    {
+      "id": "secai",
+      "label": "SecAI",
+      "url": "https://i.secai.ai/chat",
+      "freshUrl": "https://i.secai.ai/chat/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "avoid",
+      "loginRequired": false,
+      "bestFor": [
+        "cybersecurity",
+        "technical",
+        "chat"
+      ],
+      "strictQuota": false,
+      "profileId": "secai"
+    },
+    {
+      "id": "mammouth-ai",
+      "label": "Mammouth AI",
+      "url": "https://mammouth.ai",
+      "freshUrl": "https://mammouth.ai/",
+      "group": "chatbot",
+      "pricing": "paid",
+      "privacy": "friendly",
+      "loginRequired": true,
+      "bestFor": [
+        "multi-model",
+        "image gen",
+        "video gen"
+      ],
+      "strictQuota": false,
+      "profileId": "mammouth-ai"
+    },
+    {
+      "id": "turboseek",
+      "label": "TurboSeek",
+      "url": "https://www.turboseek.io",
+      "freshUrl": "https://www.turboseek.io/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "friendly",
+      "loginRequired": false,
+      "bestFor": [
+        "fast answers",
+        "research",
+        "search"
+      ],
+      "strictQuota": false,
+      "profileId": "turboseek"
+    },
+    {
+      "id": "kimi",
+      "label": "Kimi",
+      "url": "https://www.kimi.com",
+      "freshUrl": "https://www.kimi.com/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "avoid",
+      "loginRequired": true,
+      "bestFor": [
+        "coding",
+        "long context",
+        "chat"
+      ],
+      "strictQuota": false,
+      "profileId": "kimi"
+    },
+    {
+      "id": "indus",
+      "label": "Indus",
+      "url": "https://indus.sarvam.ai",
+      "freshUrl": "https://indus.sarvam.ai/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "Indian languages",
+        "regional AI",
+        "research"
+      ],
+      "strictQuota": false,
+      "profileId": "indus"
+    },
+    {
+      "id": "poe",
+      "label": "Poe",
+      "url": "https://poe.com",
+      "freshUrl": "https://poe.com/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "avoid",
+      "loginRequired": true,
+      "bestFor": [
+        "multi-model",
+        "chat",
+        "creative"
+      ],
+      "strictQuota": false,
+      "profileId": "poe"
+    },
+    {
+      "id": "paperguide-ai",
+      "label": "Paperguide AI",
+      "url": "https://paperguide.ai",
+      "freshUrl": "https://paperguide.ai/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "avoid",
+      "loginRequired": false,
+      "bestFor": [
+        "academic research",
+        "literature review",
+        "citation"
+      ],
+      "strictQuota": false,
+      "profileId": "paperguide-ai"
+    },
+    {
+      "id": "elicit",
+      "label": "Elicit",
+      "url": "https://elicit.com",
+      "freshUrl": "https://elicit.com/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "scientific research",
+        "systematic reviews",
+        "evidence"
+      ],
+      "strictQuota": false,
+      "profileId": "elicit"
+    },
+    {
+      "id": "scispace-ai",
+      "label": "SciSpace AI",
+      "url": "https://scispace.com",
+      "freshUrl": "https://scispace.com/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "avoid",
+      "loginRequired": false,
+      "bestFor": [
+        "pdf chat",
+        "literature review",
+        "academic"
+      ],
+      "strictQuota": false,
+      "profileId": "scispace-ai"
+    },
+    {
+      "id": "genspark",
+      "label": "Genspark AI",
+      "url": "https://www.genspark.ai",
+      "freshUrl": "https://www.genspark.ai/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "avoid",
+      "loginRequired": false,
+      "bestFor": [
+        "ai search",
+        "summarization",
+        "research"
+      ],
+      "strictQuota": false,
+      "profileId": "genspark"
+    },
+    {
+      "id": "10b-ai",
+      "label": "10b AI",
+      "url": "https://10b.ai",
+      "freshUrl": "https://10b.ai/",
+      "group": "chatbot",
+      "pricing": "paid",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "productivity",
+        "creative",
+        "enterprise"
+      ],
+      "strictQuota": false,
+      "profileId": "10b-ai"
+    },
+    {
+      "id": "manus",
+      "label": "Manus",
+      "url": "https://manus.im",
+      "freshUrl": "https://manus.im/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "avoid",
+      "loginRequired": false,
+      "bestFor": [
+        "chat",
+        "writing",
+        "assistance"
+      ],
+      "strictQuota": false,
+      "profileId": "manus"
+    },
+    {
+      "id": "character-ai",
+      "label": "Character AI",
+      "url": "https://character.ai",
+      "freshUrl": "https://character.ai/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "avoid",
+      "loginRequired": true,
+      "bestFor": [
+        "roleplay",
+        "storytelling",
+        "entertainment"
+      ],
+      "strictQuota": false,
+      "profileId": "character-ai"
+    },
+    {
+      "id": "thaura",
+      "label": "Thaura",
+      "url": "https://thaura.ai",
+      "freshUrl": "https://thaura.ai/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "friendly",
+      "loginRequired": false,
+      "bestFor": [
+        "private chat",
+        "secure AI",
+        "creative"
+      ],
+      "strictQuota": false,
+      "profileId": "thaura"
+    },
+    {
+      "id": "doubao",
+      "label": "Doubao",
+      "url": "https://www.doubao.com/chat",
+      "freshUrl": "https://www.doubao.com/chat/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "avoid",
+      "loginRequired": true,
+      "bestFor": [
+        "Chinese",
+        "multimodal",
+        "daily use"
+      ],
+      "strictQuota": false,
+      "profileId": "doubao"
+    },
+    {
+      "id": "usul",
+      "label": "Usul",
+      "url": "https://usul.ai",
+      "freshUrl": "https://usul.ai/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "neutral",
+      "loginRequired": false,
+      "bestFor": [
+        "chat",
+        "research",
+        "writing"
+      ],
+      "strictQuota": false,
+      "profileId": "usul"
+    },
+    {
+      "id": "ernie",
+      "label": "Ernie",
+      "url": "https://ernie.baidu.com",
+      "freshUrl": "https://ernie.baidu.com/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "avoid",
+      "loginRequired": true,
+      "bestFor": [
+        "Chinese",
+        "search",
+        "multimodal"
+      ],
+      "strictQuota": false,
+      "profileId": "ernie"
+    },
+    {
+      "id": "yupp-ai",
+      "label": "Yupp AI",
+      "url": "https://yupp.ai",
+      "freshUrl": "https://yupp.ai/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "avoid",
+      "loginRequired": false,
+      "bestFor": [
+        "chat",
+        "creative writing",
+        "entertainment"
+      ],
+      "strictQuota": false,
+      "profileId": "yupp-ai"
+    },
+    {
+      "id": "nilgpt",
+      "label": "NilGPT",
+      "url": "https://nilgpt.xyz/app",
+      "freshUrl": "https://nilgpt.xyz/app/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "friendly",
+      "loginRequired": false,
+      "bestFor": [
+        "private chat",
+        "uncensored",
+        "creative"
+      ],
+      "strictQuota": false,
+      "profileId": "nilgpt"
+    },
+    {
+      "id": "nadanada-chat",
+      "label": "Nadanada Chat",
+      "url": "https://nadanada.me/chat",
+      "freshUrl": "https://nadanada.me/chat/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "friendly",
+      "loginRequired": false,
+      "bestFor": [
+        "roleplay",
+        "creative writing",
+        "entertainment"
+      ],
+      "strictQuota": false,
+      "profileId": "nadanada-chat"
+    },
+    {
+      "id": "perchance",
+      "label": "Perchance",
+      "url": "https://perchance.org/ai-chat",
+      "freshUrl": "https://perchance.org/ai-chat/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "neutral",
+      "loginRequired": false,
+      "bestFor": [
+        "story generation",
+        "roleplay",
+        "text adventures"
+      ],
+      "strictQuota": false,
+      "profileId": "perchance"
+    },
+    {
+      "id": "llama-tutor",
+      "label": "Llama Tutor",
+      "url": "https://llamatutor.together.ai",
+      "freshUrl": "https://llamatutor.together.ai/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "neutral",
+      "loginRequired": false,
+      "bestFor": [
+        "education",
+        "tutoring",
+        "learning"
+      ],
+      "strictQuota": false,
+      "profileId": "llama-tutor"
+    },
+    {
+      "id": "xprivo",
+      "label": "xPrivo",
+      "url": "https://www.xprivo.com",
+      "freshUrl": "https://www.xprivo.com/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "friendly",
+      "loginRequired": false,
+      "bestFor": [
+        "private AI",
+        "secure chat",
+        "privacy"
+      ],
+      "strictQuota": false,
+      "profileId": "xprivo"
+    },
+    {
+      "id": "allen-ai",
+      "label": "Allen AI",
+      "url": "https://playground.allenai.org",
+      "freshUrl": "https://playground.allenai.org/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "neutral",
+      "loginRequired": false,
+      "bestFor": [
+        "research",
+        "experimentation",
+        "science"
+      ],
+      "strictQuota": false,
+      "profileId": "allen-ai"
+    },
+    {
+      "id": "sea-lion",
+      "label": "SEA-LION",
+      "url": "https://playground.sea-lion.ai",
+      "freshUrl": "https://playground.sea-lion.ai/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "neutral",
+      "loginRequired": false,
+      "bestFor": [
+        "Southeast Asian",
+        "regional AI",
+        "research"
+      ],
+      "strictQuota": false,
+      "profileId": "sea-lion"
+    },
+    {
+      "id": "mimo-studio",
+      "label": "MiMo Studio",
+      "url": "https://aistudio.xiaomimimo.com/#/c",
+      "freshUrl": "https://aistudio.xiaomimimo.com/#/c/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "avoid",
+      "loginRequired": false,
+      "bestFor": [
+        "multimodal",
+        "creative",
+        "Chinese"
+      ],
+      "strictQuota": false,
+      "profileId": "mimo-studio"
+    },
+    {
+      "id": "confer",
+      "label": "Confer",
+      "url": "https://confer.to",
+      "freshUrl": "https://confer.to/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "friendly",
+      "loginRequired": false,
+      "bestFor": [
+        "meetings",
+        "summarization",
+        "productivity"
+      ],
+      "strictQuota": false,
+      "profileId": "confer"
+    },
+    {
+      "id": "google",
+      "label": "Google",
+      "url": "https://google.com/ai",
+      "freshUrl": "https://google.com/ai/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "avoid",
+      "loginRequired": true,
+      "bestFor": [
+        "search integration",
+        "multimodal",
+        "productivity"
+      ],
+      "strictQuota": false,
+      "profileId": "google"
+    },
+    {
+      "id": "mercury",
+      "label": "Mercury",
+      "url": "https://chat.inceptionlabs.ai",
+      "freshUrl": "https://chat.inceptionlabs.ai/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": false,
+      "bestFor": [
+        "chat",
+        "research",
+        "writing"
+      ],
+      "strictQuota": false,
+      "profileId": "mercury"
+    },
+    {
+      "id": "baidu-wenxin",
+      "label": "Baidu Wenxin",
+      "url": "https://wenxin.baidu.com",
+      "freshUrl": "https://wenxin.baidu.com/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "avoid",
+      "loginRequired": true,
+      "bestFor": [
+        "Chinese",
+        "search",
+        "creative"
+      ],
+      "strictQuota": false,
+      "profileId": "baidu-wenxin"
+    },
+    {
+      "id": "baidu-yiyan",
+      "label": "Baidu Yiyan",
+      "url": "https://yiyan.baidu.com",
+      "freshUrl": "https://yiyan.baidu.com/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "avoid",
+      "loginRequired": true,
+      "bestFor": [
+        "Chinese",
+        "multimodal",
+        "assistance"
+      ],
+      "strictQuota": false,
+      "profileId": "baidu-yiyan"
+    },
+    {
+      "id": "minimax",
+      "label": "MiniMax",
+      "url": "https://agent.minimaxi.com",
+      "freshUrl": "https://agent.minimaxi.com/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "avoid",
+      "loginRequired": true,
+      "bestFor": [
+        "agentic AI",
+        "chat",
+        "creative"
+      ],
+      "strictQuota": false,
+      "profileId": "minimax"
+    },
+    {
+      "id": "zhipu-qingyan",
+      "label": "Zhipu Qingyan",
+      "url": "https://chatglm.cn",
+      "freshUrl": "https://chatglm.cn/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "avoid",
+      "loginRequired": true,
+      "bestFor": [
+        "Chinese",
+        "coding",
+        "writing"
+      ],
+      "strictQuota": false,
+      "profileId": "zhipu-qingyan"
+    },
+    {
+      "id": "xunfei-starfire",
+      "label": "Xunfei Starfire",
+      "url": "https://xinghuo.xfyun.cn/chat",
+      "freshUrl": "https://xinghuo.xfyun.cn/chat/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "avoid",
+      "loginRequired": true,
+      "bestFor": [
+        "voice AI",
+        "Chinese",
+        "productivity"
+      ],
+      "strictQuota": false,
+      "profileId": "xunfei-starfire"
+    },
+    {
+      "id": "tencent-yuanbao",
+      "label": "Tencent Yuanbao",
+      "url": "https://yuanbao.tencent.com",
+      "freshUrl": "https://yuanbao.tencent.com/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "avoid",
+      "loginRequired": true,
+      "bestFor": [
+        "Chinese",
+        "multimodal",
+        "entertainment"
+      ],
+      "strictQuota": false,
+      "profileId": "tencent-yuanbao"
+    },
+    {
+      "id": "longcat",
+      "label": "LongCat",
+      "url": "https://longcat.chat",
+      "freshUrl": "https://longcat.chat/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "avoid",
+      "loginRequired": false,
+      "bestFor": [
+        "long context",
+        "document analysis",
+        "research"
+      ],
+      "strictQuota": false,
+      "profileId": "longcat"
+    },
+    {
+      "id": "mike",
+      "label": "Mike",
+      "url": "https://app.mikeoss.com/assistant",
+      "freshUrl": "https://app.mikeoss.com/assistant/",
+      "group": "chatbot",
+      "pricing": "paid",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "productivity",
+        "task management",
+        "personal assistant"
+      ],
+      "strictQuota": false,
+      "profileId": "mike"
+    },
+    {
+      "id": "sci-bot",
+      "label": "Sci Bot",
+      "url": "https://sci-bot.ru",
+      "freshUrl": "https://sci-bot.ru/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "avoid",
+      "loginRequired": false,
+      "bestFor": [
+        "scientific research",
+        "academic assistance",
+        "science"
+      ],
+      "strictQuota": false,
+      "profileId": "sci-bot"
+    },
+    {
+      "id": "kai",
+      "label": "Kai",
+      "url": "https://kai9000.com/app",
+      "freshUrl": "https://kai9000.com/app/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "friendly",
+      "loginRequired": false,
+      "bestFor": [
+        "chat",
+        "creative writing",
+        "roleplay"
+      ],
+      "strictQuota": false,
+      "profileId": "kai"
+    },
+    {
+      "id": "okara",
+      "label": "Okara",
+      "url": "https://okara.ai/chat",
+      "freshUrl": "https://okara.ai/chat/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "friendly",
+      "loginRequired": false,
+      "bestFor": [
+        "private chat",
+        "uncensored",
+        "creative"
+      ],
+      "strictQuota": false,
+      "profileId": "okara"
+    },
+    {
+      "id": "obscurify-ai",
+      "label": "Obscurify AI",
+      "url": "https://obscurify.ai",
+      "freshUrl": "https://obscurify.ai/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "friendly",
+      "loginRequired": false,
+      "bestFor": [
+        "privacy-focused",
+        "secure AI",
+        "research"
+      ],
+      "strictQuota": false,
+      "profileId": "obscurify-ai"
+    },
+    {
+      "id": "nano-gpt",
+      "label": "Nano GPT",
+      "url": "https://nano-gpt.com/conversation",
+      "freshUrl": "https://nano-gpt.com/conversation/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": false,
+      "bestFor": [
+        "fast responses",
+        "lightweight",
+        "daily use"
+      ],
+      "strictQuota": false,
+      "profileId": "nano-gpt"
+    },
+    {
+      "id": "kagi",
+      "label": "Kagi",
+      "url": "https://kagi.com/assistant",
+      "freshUrl": "https://kagi.com/assistant/",
+      "group": "chatbot",
+      "pricing": "paid",
+      "privacy": "friendly",
+      "loginRequired": true,
+      "bestFor": [
+        "search",
+        "privacy",
+        "research"
+      ],
+      "strictQuota": false,
+      "profileId": "kagi"
+    },
+    {
+      "id": "maple-ai",
+      "label": "Maple AI",
+      "url": "https://trymaple.ai",
+      "freshUrl": "https://trymaple.ai/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "friendly",
+      "loginRequired": false,
+      "bestFor": [
+        "chat",
+        "productivity",
+        "writing"
+      ],
+      "strictQuota": false,
+      "profileId": "maple-ai"
+    },
+    {
+      "id": "hacker-ai",
+      "label": "Hacker AI",
+      "url": "https://hackerai.co",
+      "freshUrl": "https://hackerai.co/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "avoid",
+      "loginRequired": false,
+      "bestFor": [
+        "coding",
+        "hacking tools",
+        "security"
+      ],
+      "strictQuota": false,
+      "profileId": "hacker-ai"
+    },
+    {
+      "id": "ellydee",
+      "label": "Ellydee",
+      "url": "https://ellydee.ai",
+      "freshUrl": "https://ellydee.ai/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "friendly",
+      "loginRequired": false,
+      "bestFor": [
+        "chat",
+        "creative",
+        "productivity"
+      ],
+      "strictQuota": false,
+      "profileId": "ellydee"
+    },
+    {
+      "id": "ruflo",
+      "label": "RuFlo",
+      "url": "https://flo.ruv.io",
+      "freshUrl": "https://flo.ruv.io/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "neutral",
+      "loginRequired": false,
+      "bestFor": [
+        "Russian",
+        "chat",
+        "research"
+      ],
+      "strictQuota": false,
+      "profileId": "ruflo"
+    },
+    {
+      "id": "reddit",
+      "label": "Reddit",
+      "url": "https://www.reddit.com/answers",
+      "freshUrl": "https://www.reddit.com/answers/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "avoid",
+      "loginRequired": true,
+      "bestFor": [
+        "community answers",
+        "research",
+        "trends"
+      ],
+      "strictQuota": false,
+      "profileId": "reddit"
+    },
+    {
+      "id": "copilot-365",
+      "label": "Copilot 365",
+      "url": "https://m365.cloud.microsoft/chat",
+      "freshUrl": "https://m365.cloud.microsoft/chat/",
+      "group": "chatbot",
+      "pricing": "paid",
+      "privacy": "avoid",
+      "loginRequired": true,
+      "bestFor": [
+        "microsoft 365",
+        "productivity",
+        "business"
+      ],
+      "strictQuota": false,
+      "profileId": "copilot-365"
+    },
+    {
+      "id": "chat-jimmy",
+      "label": "Chat Jimmy",
+      "url": "https://chatjimmy.ai",
+      "freshUrl": "https://chatjimmy.ai/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "neutral",
+      "loginRequired": false,
+      "bestFor": [
+        "chat",
+        "entertainment",
+        "daily"
+      ],
+      "strictQuota": false,
+      "profileId": "chat-jimmy"
+    },
+    {
+      "id": "stepfun",
+      "label": "StepFun",
+      "url": "https://www.stepfun.com",
+      "freshUrl": "https://www.stepfun.com/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "avoid",
+      "loginRequired": false,
+      "bestFor": [
+        "multimodal",
+        "creative",
+        "Chinese"
+      ],
+      "strictQuota": false,
+      "profileId": "stepfun"
+    },
+    {
+      "id": "uncensored-ai",
+      "label": "Uncensored AI",
+      "url": "https://uncensored.com/ai",
+      "freshUrl": "https://uncensored.com/ai/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "avoid",
+      "loginRequired": false,
+      "bestFor": [
+        "uncensored chat",
+        "roleplay",
+        "writing"
+      ],
+      "strictQuota": false,
+      "profileId": "uncensored-ai"
+    },
+    {
+      "id": "minara",
+      "label": "Minara",
+      "url": "https://minara.ai/app/chat",
+      "freshUrl": "https://minara.ai/app/chat/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "avoid",
+      "loginRequired": false,
+      "bestFor": [
+        "chat",
+        "research",
+        "writing"
+      ],
+      "strictQuota": false,
+      "profileId": "minara"
+    },
+    {
+      "id": "morphic",
+      "label": "Morphic",
+      "url": "https://chat.morphic.sh",
+      "freshUrl": "https://chat.morphic.sh/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "friendly",
+      "loginRequired": false,
+      "bestFor": [
+        "private chat",
+        "research",
+        "creative"
+      ],
+      "strictQuota": false,
+      "profileId": "morphic"
+    },
+    {
+      "id": "spicychat",
+      "label": "Spicychat",
+      "url": "https://spicychat.ai",
+      "freshUrl": "https://spicychat.ai/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "avoid",
+      "loginRequired": false,
+      "bestFor": [
+        "roleplay",
+        "nsfw",
+        "entertainment"
+      ],
+      "strictQuota": false,
+      "profileId": "spicychat"
+    },
+    {
+      "id": "payperq",
+      "label": "PayPerQ",
+      "url": "https://ppq.ai",
+      "freshUrl": "https://ppq.ai/",
+      "group": "chatbot",
+      "pricing": "paid",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "pay-per-query",
+        "research",
+        "on-demand"
+      ],
+      "strictQuota": false,
+      "profileId": "payperq"
+    },
+    {
+      "id": "alice-ai",
+      "label": "Alice AI",
+      "url": "https://alice.yandex.ru",
+      "freshUrl": "https://alice.yandex.ru/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "avoid",
+      "loginRequired": true,
+      "bestFor": [
+        "Russian",
+        "voice",
+        "yandex"
+      ],
+      "strictQuota": false,
+      "profileId": "alice-ai"
+    },
+    {
+      "id": "gigachat",
+      "label": "GigaChat",
+      "url": "https://giga.chat",
+      "freshUrl": "https://giga.chat/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "avoid",
+      "loginRequired": true,
+      "bestFor": [
+        "Russian",
+        "multimodal",
+        "creative"
+      ],
+      "strictQuota": false,
+      "profileId": "gigachat"
+    },
+    {
+      "id": "deep-ai",
+      "label": "Deep AI",
+      "url": "https://deepai.org/chat",
+      "freshUrl": "https://deepai.org/chat/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "avoid",
+      "loginRequired": false,
+      "bestFor": [
+        "image gen",
+        "chat",
+        "creative"
+      ],
+      "strictQuota": false,
+      "profileId": "deep-ai"
+    },
+    {
+      "id": "free-stock-ai",
+      "label": "Free Stock AI",
+      "url": "https://free.stockai.trade",
+      "freshUrl": "https://free.stockai.trade/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "neutral",
+      "loginRequired": false,
+      "bestFor": [
+        "stock analysis",
+        "financial research",
+        "market"
+      ],
+      "strictQuota": false,
+      "profileId": "free-stock-ai"
+    },
+    {
+      "id": "deepcogito",
+      "label": "DeepCogito",
+      "url": "https://chat.deepcogito.com",
+      "freshUrl": "https://chat.deepcogito.com/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "neutral",
+      "loginRequired": false,
+      "bestFor": [
+        "reasoning",
+        "research",
+        "technical"
+      ],
+      "strictQuota": false,
+      "profileId": "deepcogito"
+    },
+    {
+      "id": "base44",
+      "label": "Base44",
+      "url": "https://app.base44.com",
+      "freshUrl": "https://app.base44.com/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "avoid",
+      "loginRequired": true,
+      "bestFor": [
+        "no-code",
+        "app building",
+        "productivity"
+      ],
+      "strictQuota": false,
+      "profileId": "base44"
+    },
+    {
+      "id": "janitor-ai",
+      "label": "Janitor AI",
+      "url": "https://janitorai.com",
+      "freshUrl": "https://janitorai.com/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "avoid",
+      "loginRequired": false,
+      "bestFor": [
+        "roleplay",
+        "nsfw",
+        "storytelling"
+      ],
+      "strictQuota": false,
+      "profileId": "janitor-ai"
+    },
+    {
+      "id": "deep-hat",
+      "label": "Deep Hat",
+      "url": "https://app.deephat.ai",
+      "freshUrl": "https://app.deephat.ai/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "friendly",
+      "loginRequired": true,
+      "bestFor": [
+        "cybersecurity",
+        "red teaming",
+        "devsecops"
+      ],
+      "strictQuota": false,
+      "profileId": "deep-hat"
+    },
+    {
+      "id": "matrix-chats",
+      "label": "Matrix Chats",
+      "url": "https://matrixchats.com",
+      "freshUrl": "https://matrixchats.com/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "uncensored chat",
+        "image gen",
+        "writing"
+      ],
+      "strictQuota": false,
+      "profileId": "matrix-chats"
+    },
+    {
+      "id": "aura-chat",
+      "label": "Aura Chat",
+      "url": "https://chataura.com.br",
+      "freshUrl": "https://chataura.com.br/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "uncensored chat",
+        "roleplay",
+        "writing"
+      ],
+      "strictQuota": false,
+      "profileId": "aura-chat"
+    },
+    {
+      "id": "evaristo-ai",
+      "label": "Evaristo.ai",
+      "url": "https://evaristo.ai",
+      "freshUrl": "https://evaristo.ai/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "friendly",
+      "loginRequired": false,
+      "bestFor": [
+        "Portuguese",
+        "creative writing",
+        "research"
+      ],
+      "strictQuota": false,
+      "profileId": "evaristo-ai"
+    },
+    {
+      "id": "ecosia-ai-chat",
+      "label": "Ecosia AI Chat",
+      "url": "https://www.ecosia.org/ai-chat",
+      "freshUrl": "https://www.ecosia.org/ai-chat/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "friendly",
+      "loginRequired": false,
+      "bestFor": [
+        "sustainable",
+        "research",
+        "advice"
+      ],
+      "strictQuota": false,
+      "profileId": "ecosia-ai-chat"
+    },
+    {
+      "id": "hackaigc",
+      "label": "HackAIGC",
+      "url": "https://chat.hackaigc.com",
+      "freshUrl": "https://chat.hackaigc.com/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "nsfw",
+        "creative writing",
+        "image gen"
+      ],
+      "strictQuota": false,
+      "profileId": "hackaigc"
+    },
+    {
+      "id": "arcee-ai-chat",
+      "label": "Arcee AI Chat",
+      "url": "https://chat.arcee.ai",
+      "freshUrl": "https://chat.arcee.ai/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "reasoning",
+        "coding",
+        "writing"
+      ],
+      "strictQuota": false,
+      "profileId": "arcee-ai-chat"
+    },
+    {
+      "id": "wormgpt",
+      "label": "WormGPT",
+      "url": "https://www.wormgpt.ai/chat",
+      "freshUrl": "https://www.wormgpt.ai/chat/",
+      "group": "chatbot",
+      "pricing": "paid",
+      "privacy": "friendly",
+      "loginRequired": true,
+      "bestFor": [
+        "uncensored chat",
+        "hacking research",
+        "coding"
+      ],
+      "strictQuota": false,
+      "profileId": "wormgpt"
+    },
+    {
+      "id": "meli-ai",
+      "label": "Meli AI",
+      "url": "https://app.meli.im",
+      "freshUrl": "https://app.meli.im/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "personal assistance",
+        "task management",
+        "reminders"
+      ],
+      "strictQuota": false,
+      "profileId": "meli-ai"
+    },
+    {
+      "id": "bielik-ai",
+      "label": "Bielik AI",
+      "url": "https://chat.bielik.ai/?lang=en",
+      "freshUrl": "https://chat.bielik.ai/?lang=en/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "conversation",
+        "research",
+        "summarization"
+      ],
+      "strictQuota": false,
+      "profileId": "bielik-ai"
+    },
+    {
+      "id": "internxt-ai",
+      "label": "Internxt AI",
+      "url": "https://ai.internxt.com",
+      "freshUrl": "https://ai.internxt.com/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "friendly",
+      "loginRequired": false,
+      "bestFor": [
+        "research",
+        "coding",
+        "general questions"
+      ],
+      "strictQuota": false,
+      "profileId": "internxt-ai"
+    },
+    {
+      "id": "chub",
+      "label": "Chub AI",
+      "url": "https://chub.ai",
+      "freshUrl": "https://chub.ai/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "friendly",
+      "loginRequired": false,
+      "bestFor": [
+        "roleplaying",
+        "character chat",
+        "storytelling"
+      ],
+      "strictQuota": false,
+      "profileId": "chub"
+    },
+    {
+      "id": "woozlit",
+      "label": "Woozlit",
+      "url": "https://woozlit.com",
+      "freshUrl": "https://woozlit.com/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "general questions",
+        "productivity",
+        "image generation"
+      ],
+      "strictQuota": false,
+      "profileId": "woozlit"
+    },
+    {
+      "id": "aiaiai",
+      "label": "AiAiAi",
+      "url": "https://app.aiaiai.chat",
+      "freshUrl": "https://app.aiaiai.chat/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "general questions",
+        "model comparison",
+        "productivity"
+      ],
+      "strictQuota": false,
+      "profileId": "aiaiai"
+    },
+    {
+      "id": "shannon-ai",
+      "label": "Shannon AI",
+      "url": "https://shannon-ai.com/chat",
+      "freshUrl": "https://shannon-ai.com/chat/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "red teaming",
+        "research",
+        "uncensored chat"
+      ],
+      "strictQuota": false,
+      "profileId": "shannon-ai"
+    },
+    {
+      "id": "raccoon-ai",
+      "label": "Raccoon AI",
+      "url": "https://raccoonai.tech",
+      "freshUrl": "https://raccoonai.tech/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "web apps",
+        "presentations",
+        "data analysis"
+      ],
+      "strictQuota": false,
+      "profileId": "raccoon-ai"
+    },
+    {
+      "id": "qwen",
+      "label": "Qwen Studio",
+      "url": "https://chat.qwen.ai/",
+      "freshUrl": "https://chat.qwen.ai/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "chatbot",
+        "research",
+        "image generation"
+      ],
+      "strictQuota": false,
+      "profileId": "qwen"
+    },
+    {
+      "id": "magisterium-ai",
+      "label": "Magisterium AI",
+      "url": "https://www.magisterium.com",
+      "freshUrl": "https://www.magisterium.com/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "catholic research",
+        "theological questions",
+        "faith education"
+      ],
+      "strictQuota": false,
+      "profileId": "magisterium-ai"
+    },
+    {
+      "id": "hypercove",
+      "label": "Hypercove",
+      "url": "https://deepshi.ai/chat",
+      "freshUrl": "https://deepshi.ai/chat/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "friendly",
+      "loginRequired": false,
+      "bestFor": [
+        "conversation",
+        "uncensured",
+        "multimodal generation"
+      ],
+      "strictQuota": false,
+      "profileId": "hypercove"
+    },
+    {
+      "id": "atlas-cloud",
+      "label": "Atlas Cloud",
+      "url": "https://www.atlascloud.ai",
+      "freshUrl": "https://www.atlascloud.ai/",
+      "group": "chatbot",
+      "pricing": "paid",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "multimodal generation",
+        "video creation",
+        "image editing"
+      ],
+      "strictQuota": false,
+      "profileId": "atlas-cloud"
+    },
+    {
+      "id": "unlimited-ai",
+      "label": "Unlimited AI",
+      "url": "https://unlimitedai.org/chat",
+      "freshUrl": "https://unlimitedai.org/chat/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "neutral",
+      "loginRequired": false,
+      "bestFor": [
+        "general chat",
+        "writing",
+        "coding"
+      ],
+      "strictQuota": false,
+      "profileId": "unlimited-ai"
+    },
+    {
+      "id": "saucepan-ai",
+      "label": "Saucepan AI",
+      "url": "https://saucepan.ai",
+      "freshUrl": "https://saucepan.ai/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "friendly",
+      "loginRequired": true,
+      "bestFor": [
+        "conversation",
+        "roleplay",
+        "creative writing"
+      ],
+      "strictQuota": false,
+      "profileId": "saucepan-ai"
+    },
+    {
+      "id": "ecogpt",
+      "label": "EcoGPT",
+      "url": "https://ecogpt.com",
+      "freshUrl": "https://ecogpt.com/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": false,
+      "bestFor": [
+        "conversation",
+        "writing",
+        "research",
+        "image generation"
+      ],
+      "strictQuota": false,
+      "profileId": "ecogpt"
+    },
+    {
+      "id": "tinfoil-private-chat",
+      "label": "Tinfoil Private Chat",
+      "url": "https://chat.tinfoil.sh",
+      "freshUrl": "https://chat.tinfoil.sh/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "friendly",
+      "loginRequired": false,
+      "bestFor": [
+        "conversation",
+        "research",
+        "writing"
+      ],
+      "strictQuota": false,
+      "profileId": "tinfoil-private-chat"
+    },
+    {
+      "id": "agnai-chat",
+      "label": "Agnai Chat",
+      "url": "https://agnai.chat",
+      "freshUrl": "https://agnai.chat/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "friendly",
+      "loginRequired": false,
+      "bestFor": [
+        "roleplaying",
+        "character chat",
+        "storytelling"
+      ],
+      "strictQuota": false,
+      "profileId": "agnai-chat"
+    },
+    {
+      "id": "chatminerva",
+      "label": "ChatMinerva",
+      "url": "https://chatminerva.org",
+      "freshUrl": "https://chatminerva.org/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "research",
+        "document analysis",
+        "summarization"
+      ],
+      "strictQuota": false,
+      "profileId": "chatminerva"
+    },
+    {
+      "id": "minimax-code",
+      "label": "MiniMax Code",
+      "url": "https://code.minimax.io",
+      "freshUrl": "https://code.minimax.io/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "coding",
+        "debugging",
+        "research"
+      ],
+      "strictQuota": false,
+      "profileId": "minimax-code"
+    },
+    {
+      "id": "deepseek-deutsch",
+      "label": "DeepSeek (Deutsch)",
+      "url": "https://deepseek.de",
+      "freshUrl": "https://deepseek.de/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": false,
+      "bestFor": [
+        "research",
+        "writing",
+        "coding"
+      ],
+      "strictQuota": false,
+      "profileId": "deepseek-deutsch"
+    },
+    {
+      "id": "zapia",
+      "label": "Zapia",
+      "url": "https://app.zapia.com",
+      "freshUrl": "https://app.zapia.com/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "scheduling",
+        "messaging",
+        "shopping"
+      ],
+      "strictQuota": false,
+      "profileId": "zapia"
+    },
+    {
+      "id": "cursor-agents",
+      "label": "Cursor Agents",
+      "url": "https://cursor.com/agents",
+      "freshUrl": "https://cursor.com/agents/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "friendly",
+      "loginRequired": true,
+      "bestFor": [
+        "coding",
+        "debugging",
+        "research"
+      ],
+      "strictQuota": false,
+      "profileId": "cursor-agents"
+    },
+    {
+      "id": "replit",
+      "label": "Replit",
+      "url": "https://www.replit.com",
+      "freshUrl": "https://www.replit.com/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "coding",
+        "debugging",
+        "prototyping"
+      ],
+      "strictQuota": false,
+      "profileId": "replit"
+    },
+    {
+      "id": "deepseek-ai",
+      "label": "DeepSeek AI",
+      "url": "https://deep-seek.ai",
+      "freshUrl": "https://deep-seek.ai/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "friendly",
+      "loginRequired": false,
+      "bestFor": [
+        "chat",
+        "coding",
+        "writing"
+      ],
+      "strictQuota": false,
+      "profileId": "deepseek-ai"
+    },
+    {
+      "id": "opencode",
+      "label": "OpenCode",
+      "url": "https://opencode.ai",
+      "freshUrl": "https://opencode.ai/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": false,
+      "bestFor": [
+        "coding",
+        "debugging",
+        "research"
+      ],
+      "strictQuota": false,
+      "profileId": "opencode"
+    },
+    {
+      "id": "tinfoil",
+      "label": "Tinfoil",
+      "url": "https://tinfoil.sh",
+      "freshUrl": "https://tinfoil.sh/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "friendly",
+      "loginRequired": true,
+      "bestFor": [
+        "private conversation",
+        "research",
+        "coding"
+      ],
+      "strictQuota": false,
+      "profileId": "tinfoil"
+    },
+    {
+      "id": "augure-chat",
+      "label": "Augure Chat",
+      "url": "https://chat.augureai.ca",
+      "freshUrl": "https://chat.augureai.ca/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "friendly",
+      "loginRequired": true,
+      "bestFor": [
+        "writing",
+        "coding",
+        "research"
+      ],
+      "strictQuota": false,
+      "profileId": "augure-chat"
+    },
+    {
+      "id": "am-lia",
+      "label": "Amália",
+      "url": "https://amalia.layerx.xyz",
+      "freshUrl": "https://amalia.layerx.xyz/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "conversation",
+        "research",
+        "writing"
+      ],
+      "strictQuota": false,
+      "profileId": "am-lia"
+    },
+    {
+      "id": "darkgpt",
+      "label": "DarkGPT",
+      "url": "https://darkgpt.chat",
+      "freshUrl": "https://darkgpt.chat/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "cybersecurity",
+        "coding",
+        "research"
+      ],
+      "strictQuota": false,
+      "profileId": "darkgpt"
+    },
+    {
+      "id": "nastia",
+      "label": "Nastia",
+      "url": "https://www.nastia.ai",
+      "freshUrl": "https://www.nastia.ai/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "friendly",
+      "loginRequired": false,
+      "bestFor": [
+        "conversation",
+        "roleplay",
+        "image generation"
+      ],
+      "strictQuota": false,
+      "profileId": "nastia"
+    },
+    {
+      "id": "dolphin-chat",
+      "label": "Dolphin Chat",
+      "url": "https://chat.dphn.ai",
+      "freshUrl": "https://chat.dphn.ai/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "neutral",
+      "loginRequired": false,
+      "bestFor": [
+        "conversation",
+        "coding",
+        "research"
+      ],
+      "strictQuota": false,
+      "profileId": "dolphin-chat"
+    },
+    {
+      "id": "uncensored-chat",
+      "label": "Uncensored Chat",
+      "url": "https://uncensored.chat",
+      "freshUrl": "https://uncensored.chat/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "friendly",
+      "loginRequired": true,
+      "bestFor": [
+        "conversation",
+        "roleplay",
+        "creative writing"
+      ],
+      "strictQuota": false,
+      "profileId": "uncensored-chat"
+    },
+    {
+      "id": "unlimited-ai-chat",
+      "label": "Unlimited AI Chat",
+      "url": "https://app.unlimitedai.chat",
+      "freshUrl": "https://app.unlimitedai.chat/",
+      "group": "chatbot",
+      "pricing": "free",
+      "privacy": "neutral",
+      "loginRequired": false,
+      "bestFor": [
+        "conversation",
+        "roleplay",
+        "creative writing"
+      ],
+      "strictQuota": false,
+      "profileId": "unlimited-ai-chat"
+    },
+    {
+      "id": "amaz-nia-ia",
+      "label": "Amazônia IA",
+      "url": "https://amazoniaia.com.br",
+      "freshUrl": "https://amazoniaia.com.br/",
+      "group": "chatbot",
+      "pricing": "freemium",
+      "privacy": "friendly",
+      "loginRequired": true,
+      "bestFor": [
+        "conversation",
+        "research",
+        "writing"
+      ],
+      "strictQuota": false,
+      "profileId": "amaz-nia-ia"
+    },
+    {
+      "id": "sonauto",
+      "label": "Sonauto",
+      "url": "https://sonauto.ai",
+      "freshUrl": "https://sonauto.ai/",
+      "group": "music generator",
+      "pricing": "free",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "music creation",
+        "song generation",
+        "lyrics to music"
+      ],
+      "strictQuota": false,
+      "profileId": "generic"
+    },
+    {
+      "id": "suno",
+      "label": "Suno",
+      "url": "https://www.suno.com",
+      "freshUrl": "https://www.suno.com/",
+      "group": "music generator",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "music creation",
+        "songwriting",
+        "audio production"
+      ],
+      "strictQuota": false,
+      "profileId": "generic"
+    },
+    {
+      "id": "wondera",
+      "label": "Wondera",
+      "url": "https://www.wondera.ai",
+      "freshUrl": "https://www.wondera.ai/",
+      "group": "music generator",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "music creation",
+        "remixing",
+        "voice cloning"
+      ],
+      "strictQuota": false,
+      "profileId": "generic"
+    },
+    {
+      "id": "elevenlabs",
+      "label": "ElevenLabs",
+      "url": "https://elevenlabs.io",
+      "freshUrl": "https://elevenlabs.io/",
+      "group": "voice generator",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "voiceovers",
+        "audiobooks",
+        "podcasts"
+      ],
+      "strictQuota": false,
+      "profileId": "generic"
+    },
+    {
+      "id": "2short-ai",
+      "label": "2Short AI",
+      "url": "https://app.2short.ai",
+      "freshUrl": "https://app.2short.ai/",
+      "group": "video generator",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "video editing",
+        "content repurposing",
+        "social media marketing"
+      ],
+      "strictQuota": false,
+      "profileId": "generic"
+    },
+    {
+      "id": "litero-ai",
+      "label": "Litero AI",
+      "url": "https://litero.ai",
+      "freshUrl": "https://litero.ai/",
+      "group": "writing helper",
+      "pricing": "freemium",
+      "privacy": "friendly",
+      "loginRequired": true,
+      "bestFor": [
+        "academic writing",
+        "research papers",
+        "essays"
+      ],
+      "strictQuota": false,
+      "profileId": "generic"
+    },
+    {
+      "id": "command-code",
+      "label": "Command Code",
+      "url": "https://commandcode.ai",
+      "freshUrl": "https://commandcode.ai/",
+      "group": "writing helper",
+      "pricing": "freemium",
+      "privacy": "friendly",
+      "loginRequired": true,
+      "bestFor": [
+        "coding",
+        "software development",
+        "code refactoring"
+      ],
+      "strictQuota": false,
+      "profileId": "generic"
+    },
+    {
+      "id": "prompt-optimizer",
+      "label": "Prompt Optimizer",
+      "url": "https://prompt.always200.com",
+      "freshUrl": "https://prompt.always200.com/",
+      "group": "writing helper",
+      "pricing": "freemium",
+      "privacy": "friendly",
+      "loginRequired": false,
+      "bestFor": [
+        "prompt engineering",
+        "writing",
+        "research"
+      ],
+      "strictQuota": false,
+      "profileId": "generic"
+    },
+    {
+      "id": "scira-ai",
+      "label": "Scira AI",
+      "url": "https://scira.ai",
+      "freshUrl": "https://scira.ai/",
+      "group": "research assistant",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "research",
+        "web search",
+        "academic analysis"
+      ],
+      "strictQuota": false,
+      "profileId": "generic"
+    },
+    {
+      "id": "notebooklm",
+      "label": "NotebookLM",
+      "url": "https://notebooklm.google.com",
+      "freshUrl": "https://notebooklm.google.com/",
+      "group": "research assistant",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "research",
+        "summarization",
+        "study aids"
+      ],
+      "strictQuota": false,
+      "profileId": "notebooklm"
+    },
+    {
+      "id": "deepwiki",
+      "label": "DeepWiki",
+      "url": "https://deepwiki.com",
+      "freshUrl": "https://deepwiki.com/",
+      "group": "research assistant",
+      "pricing": "free",
+      "privacy": "friendly",
+      "loginRequired": false,
+      "bestFor": [
+        "codebase understanding",
+        "research",
+        "documentation"
+      ],
+      "strictQuota": false,
+      "profileId": "generic"
+    },
+    {
+      "id": "ask-red-hat",
+      "label": "Ask Red Hat",
+      "url": "https://access.redhat.com/ask",
+      "freshUrl": "https://access.redhat.com/ask/",
+      "group": "research assistant",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "troubleshooting",
+        "research",
+        "documentation"
+      ],
+      "strictQuota": false,
+      "profileId": "generic"
+    },
+    {
+      "id": "mathgpt-pro",
+      "label": "MathGPT Pro",
+      "url": "https://www.mathgptpro.com",
+      "freshUrl": "https://www.mathgptpro.com/",
+      "group": "research assistant",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": false,
+      "bestFor": [
+        "math problem solving",
+        "homework help",
+        "tutoring"
+      ],
+      "strictQuota": false,
+      "profileId": "generic"
+    },
+    {
+      "id": "blackbox-cli",
+      "label": "Blackbox CLI",
+      "url": "https://www.blackbox.ai/cli",
+      "freshUrl": "https://www.blackbox.ai/cli/",
+      "group": "research assistant",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "coding",
+        "debugging",
+        "research"
+      ],
+      "strictQuota": false,
+      "profileId": "generic"
+    },
+    {
+      "id": "sakana-fugu",
+      "label": "Sakana Fugu",
+      "url": "https://sakana.ai/fugu/",
+      "freshUrl": "https://sakana.ai/fugu/",
+      "group": "research assistant",
+      "pricing": "paid",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "coding",
+        "research",
+        "cybersecurity"
+      ],
+      "strictQuota": false,
+      "profileId": "generic"
+    },
+    {
+      "id": "chatgpt-translate",
+      "label": "ChatGPT Translate",
+      "url": "https://chatgpt.com/translate",
+      "freshUrl": "https://chatgpt.com/translate/",
+      "group": "translator",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "translation",
+        "language learning",
+        "professional communication"
+      ],
+      "strictQuota": false,
+      "profileId": "chatgpt"
+    },
+    {
+      "id": "deepl-translator",
+      "label": "DeepL Translator",
+      "url": "https://www.deepl.com/en/translator",
+      "freshUrl": "https://www.deepl.com/en/translator/",
+      "group": "translator",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": false,
+      "bestFor": [
+        "translation",
+        "document translation",
+        "professional writing"
+      ],
+      "strictQuota": false,
+      "profileId": "generic"
+    },
+    {
+      "id": "maestra-live-translate",
+      "label": "Maestra Live Translate",
+      "url": "https://live.maestra.ai/",
+      "freshUrl": "https://live.maestra.ai/",
+      "group": "translator",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": false,
+      "bestFor": [
+        "live translation",
+        "captioning",
+        "interpretation"
+      ],
+      "strictQuota": false,
+      "profileId": "generic"
+    },
+    {
+      "id": "eraser",
+      "label": "Eraser",
+      "url": "https://www.eraser.io",
+      "freshUrl": "https://www.eraser.io/",
+      "group": "presentation maker",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "technical diagrams",
+        "system architecture",
+        "documentation"
+      ],
+      "strictQuota": false,
+      "profileId": "generic"
+    },
+    {
+      "id": "websim-ai",
+      "label": "WebSim AI",
+      "url": "https://websim.ai",
+      "freshUrl": "https://websim.ai/",
+      "group": "presentation maker",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "website prototyping",
+        "interactive games",
+        "web simulations"
+      ],
+      "strictQuota": false,
+      "profileId": "generic"
+    },
+    {
+      "id": "gamma",
+      "label": "Gamma",
+      "url": "https://gamma.app",
+      "freshUrl": "https://gamma.app/",
+      "group": "presentation maker",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "presentation maker",
+        "website builder",
+        "document creation"
+      ],
+      "strictQuota": false,
+      "profileId": "generic"
+    },
+    {
+      "id": "ai-face-swap",
+      "label": "AI Face Swap",
+      "url": "https://aifaceswap.io",
+      "freshUrl": "https://aifaceswap.io/",
+      "group": "image generator",
+      "pricing": "free",
+      "privacy": "friendly",
+      "loginRequired": false,
+      "bestFor": [
+        "image generation",
+        "photo editing",
+        "fun memes"
+      ],
+      "strictQuota": false,
+      "profileId": "generic"
+    },
+    {
+      "id": "gpt-image-2",
+      "label": "GPT Image 2",
+      "url": "https://gptimage2.asia/",
+      "freshUrl": "https://gptimage2.asia/",
+      "group": "image generator",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "image generation",
+        "photo editing",
+        "marketing visuals"
+      ],
+      "strictQuota": false,
+      "profileId": "generic"
+    },
+    {
+      "id": "nano-banana-2",
+      "label": "Nano Banana 2",
+      "url": "https://nano-banana2.com",
+      "freshUrl": "https://nano-banana2.com/",
+      "group": "image generator",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "image generation",
+        "advertising",
+        "storyboarding"
+      ],
+      "strictQuota": false,
+      "profileId": "generic"
+    },
+    {
+      "id": "musely-ai",
+      "label": "Musely.ai",
+      "url": "https://musely.ai",
+      "freshUrl": "https://musely.ai/",
+      "group": "many in one",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "writing",
+        "image generation",
+        "music generation"
+      ],
+      "strictQuota": false,
+      "profileId": "musely-ai"
+    },
+    {
+      "id": "newly",
+      "label": "Newly",
+      "url": "https://newly.app",
+      "freshUrl": "https://newly.app/",
+      "group": "many in one",
+      "pricing": "freemium",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "app development",
+        "prototyping",
+        "mobile app creation"
+      ],
+      "strictQuota": false,
+      "profileId": "newly"
+    },
+    {
+      "id": "google-labs",
+      "label": "Google Labs",
+      "url": "https://labs.google",
+      "freshUrl": "https://labs.google/",
+      "group": "many in one",
+      "pricing": "freemium",
+      "privacy": "avoid",
+      "loginRequired": true,
+      "bestFor": [
+        "experimentation",
+        "research",
+        "creative projects"
+      ],
+      "strictQuota": false,
+      "profileId": "google-labs"
+    },
+    {
+      "id": "freebuff",
+      "label": "Freebuff",
+      "url": "https://freebuff.com",
+      "freshUrl": "https://freebuff.com/",
+      "group": "many in one",
+      "pricing": "free",
+      "privacy": "neutral",
+      "loginRequired": true,
+      "bestFor": [
+        "coding",
+        "debugging",
+        "app development"
+      ],
+      "strictQuota": false,
+      "profileId": "freebuff"
+    },
+    {
+      "id": "pi",
+      "label": "Pi",
+      "url": "https://pi.ai",
+      "freshUrl": "https://pi.ai/talk",
+      "group": "ours only",
+      "pricing": "unknown",
+      "privacy": "unknown",
+      "loginRequired": false,
+      "bestFor": [],
+      "strictQuota": false,
+      "profileId": "pi"
+    },
+    {
+      "id": "phind",
+      "label": "Phind",
+      "url": "https://www.phind.com",
+      "freshUrl": "https://www.phind.com/",
+      "group": "ours only",
+      "pricing": "unknown",
+      "privacy": "unknown",
+      "loginRequired": false,
+      "bestFor": [],
+      "strictQuota": false,
+      "profileId": "phind"
+    },
+    {
+      "id": "v0",
+      "label": "v0",
+      "url": "https://v0.dev",
+      "freshUrl": "https://v0.dev/chat",
+      "group": "ours only",
+      "pricing": "unknown",
+      "privacy": "unknown",
+      "loginRequired": false,
+      "bestFor": [],
+      "strictQuota": false,
+      "profileId": "v0"
+    },
+    {
+      "id": "cerebras",
+      "label": "Cerebras Chat",
+      "url": "https://cloud.cerebras.ai",
+      "freshUrl": "https://cloud.cerebras.ai/",
+      "group": "ours only",
+      "pricing": "unknown",
+      "privacy": "unknown",
+      "loginRequired": false,
+      "bestFor": [],
+      "strictQuota": false,
+      "profileId": "cerebras"
+    },
+    {
+      "id": "felo",
+      "label": "Felo",
+      "url": "https://chat.felo.ai",
+      "freshUrl": "https://chat.felo.ai/",
+      "group": "ours only",
+      "pricing": "unknown",
+      "privacy": "unknown",
+      "loginRequired": false,
+      "bestFor": [],
+      "strictQuota": false,
+      "profileId": "felo"
+    },
+    {
+      "id": "liner",
+      "label": "Liner",
+      "url": "https://liner.com",
+      "freshUrl": "https://liner.com/",
+      "group": "ours only",
+      "pricing": "unknown",
+      "privacy": "unknown",
+      "loginRequired": false,
+      "bestFor": [],
+      "strictQuota": false,
+      "profileId": "liner"
+    },
+    {
+      "id": "copilot-gh",
+      "label": "GitHub Copilot",
+      "url": "https://github.com/copilot",
+      "freshUrl": "https://github.com/copilot",
+      "group": "ours only",
+      "pricing": "unknown",
+      "privacy": "unknown",
+      "loginRequired": false,
+      "bestFor": [],
+      "strictQuota": false,
+      "profileId": "copilot-gh"
+    },
+    {
+      "id": "joyland",
+      "label": "Joyland",
+      "url": "https://www.joyland.ai",
+      "freshUrl": "https://www.joyland.ai/",
+      "group": "ours only",
+      "pricing": "unknown",
+      "privacy": "unknown",
+      "loginRequired": false,
+      "bestFor": [],
+      "strictQuota": false,
+      "profileId": "joyland"
+    },
+    {
+      "id": "gemini-cloud-assist",
+      "label": "Google Cloud Assist",
+      "url": "https://console.cloud.google.com",
+      "freshUrl": "https://console.cloud.google.com/",
+      "group": "ours only",
+      "pricing": "unknown",
+      "privacy": "unknown",
+      "loginRequired": false,
+      "bestFor": [],
+      "strictQuota": false,
+      "profileId": "gemini-cloud-assist"
+    },
+    {
+      "id": "chathub",
+      "label": "ChatHub",
+      "url": "https://app.chathub.gg",
+      "freshUrl": "https://app.chathub.gg/",
+      "group": "ours only",
+      "strictQuota": false,
+      "loginRequired": true,
+      "profileId": "chathub"
+    }
+  ]
+}

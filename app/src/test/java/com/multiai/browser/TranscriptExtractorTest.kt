@@ -8,6 +8,7 @@ import com.multiai.browser.scraper.TranscriptSegment
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class TranscriptExtractorTest {
@@ -186,7 +187,10 @@ class TranscriptExtractorTest {
         assertTrue(hydrator.contains("topStableCycles >= 8"))
         assertTrue(hydrator.contains("historyBoundaryReached"))
         assertTrue(hydrator.contains("scroll_container_missing_for_long_history"))
-        assertTrue(hydrator.contains("hydration_limit_without_history_boundary"))
+        // r361: the single "limit reached" reason split in two, so a file can say whether the clock or the
+        // step ceiling stopped the sweep. The old string no longer exists in the script.
+        assertTrue(hydrator.contains("hydration_iteration_limit"))
+        assertTrue(hydrator.contains("hydration_clock_limit_still_loading"))
         assertTrue(hydrator.contains("MutationObserver"))
         assertTrue(hydrator.contains("WheelEvent"))
         assertTrue(hydrator.contains("[role=\"progressbar\"], mat-spinner, .loading"))
@@ -302,7 +306,9 @@ class TranscriptExtractorTest {
         assertTrue(fetchScript.contains("/api/auth/session"))
         assertTrue(fetchScript.contains("/backend-api/conversation/"))
         assertTrue(fetchScript.contains("/api/organizations"))
-        assertTrue(fetchScript.contains("/api/v0/chat/history_messages"))
+        // r291: DeepSeek left this tier - its reader is PageDataLayer now, so this script must not
+        // carry the history_messages fetch any more.
+        assertFalse(fetchScript.contains("/api/v0/chat/history_messages"))
         assertTrue(fetchScript.contains("credentials: 'include'"))
         assertTrue(fetchScript.contains("finishFail"))
 
@@ -481,7 +487,7 @@ class TranscriptExtractorTest {
     }
 
     @Test
-    fun tier1FetchScriptSupportsGptGizmosShareWorkspacesAndDeepSeekBranches() {
+    fun tier1FetchScriptSupportsGptGizmosShareWorkspacesAndNoLongerDeepSeek() {
         val script = TranscriptExtractor.buildSessionApiFetchScript("chatgpt")
         assertTrue(script.contains("__reactRouterContext"))
         assertTrue(script.contains("/backend-api/share/"))
@@ -489,8 +495,10 @@ class TranscriptExtractorTest {
         assertTrue(script.contains("/api/accounts/check/v4-2023-04-27"))
         assertTrue(script.contains("Chatgpt-Account-Id"))
         assertTrue(script.contains("<antml:thinking"))
-        assertTrue(script.contains("current_message_id"))
-        assertTrue(script.contains("ft !== 'SEARCH'"))
+        // r291: these two were the DeepSeek branch's own markers. They belong to the parser and to
+        // PageDataLayer's reader now, not to this script.
+        assertFalse(script.contains("current_message_id"))
+        assertFalse(script.contains("ft !== 'SEARCH'"))
     }
 
     @Test
@@ -639,14 +647,15 @@ class TranscriptExtractorTest {
         assertTrue(parsed.markdownContent.contains("([Kotlin](<https://kotlinlang.org/docs/whatsnew21.html>))"))
         assertTrue(parsed.markdownContent.contains("**Sources:**"))
 
+        // r291: the DeepSeek branch is gone from this script. DeepSeek is read by PageDataLayer, which
+        // hands the raw body to parseDeepSeekHistoryJson; PageDataLayerTest proves that path still works.
         val fetchScript = TranscriptExtractor.buildSessionApiFetchScript("deepseek")
-        assertTrue(fetchScript.contains("cache_version=0"))
-        assertTrue(fetchScript.contains("Accept"))
-        assertTrue(fetchScript.contains("biz_code !== 0"))
-        // `<think>` is stripped in Kotlin, not in the fetch script: DEEPSEEK_THINK_TAG_REGEX
-        // (TranscriptExtractor, the private regex next to ANTML_THINKING_REGEX) removes it after the
-        // JSON arrives. Asserting the tag inside the script asserted a design that was not built.
-        assertTrue(fetchScript.contains("dsSearchSources"))
+        // The script may name the provider without reading it, so the check is for the reader's own
+        // strings rather than for the word: a blanket word test would fail on a provider label and say
+        // nothing about whether a second fetch exists.
+        assertFalse(fetchScript.contains("history_messages"))
+        assertFalse(fetchScript.contains("dsSearchSources"))
+        assertFalse(fetchScript.contains("cache_version=0"))
         // The "Thought for 12 seconds" label filter is DOM work, not API work: it lives in the
         // extraction script's node filter (buildExtractionScript), not in the JSON fetch script. The
         // fetch script carries the API branches; asserting the label filter here asserted the wrong
@@ -700,8 +709,23 @@ class TranscriptExtractorTest {
 
         val chatGptFetchScript = TranscriptExtractor.buildSessionApiFetchScript("chatgpt")
         assertTrue(chatGptFetchScript.contains("routes/share.${'$'}shareId.(${'$'}action)"))
-        assertTrue(extractionScript.contains("el.closest('.ds-think-content, .ds-thinking, model-thoughts')"))
-        assertTrue(extractionScript.contains("matchesAny(el, 'article[data-testid^=\"conversation-turn-\"], [data-turn-key], user-query, model-response')"))
+        // r363: both selectors moved into ExtractionSelectors and are interpolated as JavaScript strings, so they
+        // are double-quoted and JSON-escaped now. What they select is unchanged, and the assertion reads the table
+        // rather than a second copy of the text, so it cannot drift from the selector the script really uses.
+        assertTrue(
+            extractionScript.contains(
+                "el.closest(" + org.json.JSONObject.quote(
+                    com.multiai.browser.scraper.ExtractionSelectors.SHIPPED.reasoningPanels
+                ) + ")"
+            )
+        )
+        assertTrue(
+            extractionScript.contains(
+                "matchesAny(el, " + org.json.JSONObject.quote(
+                    com.multiai.browser.scraper.ExtractionSelectors.SHIPPED.structuralTurnMarkers
+                ) + ")"
+            )
+        )
 
         assertTrue(ScraperConfigRepository.matchesHostPattern("https://gemini.google.com/app", "gemini.google.com"))
         assertTrue(ScraperConfigRepository.matchesHostPattern("https://aistudio.google.com/prompts/new", "aistudio.google.com"))
@@ -753,6 +777,37 @@ class TranscriptExtractorTest {
         assertTrue(script.contains("messageCount"))
         assertTrue(script.contains("codeBlockCount"))
         assertTrue(script.contains("extractionTier"))
+    }
+
+    /**
+     * r391: a message with no role is not an assistant turn.
+     *
+     * The script drops an unattributed turn and counts it, and this is the Kotlin half of the same rule: if a
+     * roleless message ever reaches this reader, it is dropped and counted too, rather than falling into the
+     * `else` that used to make every unknown message an assistant turn. The file then says how many, in the same
+     * note the instant harvest writes.
+     */
+    @Test
+    fun aMessageWithNoRoleIsDroppedAndCountedRatherThanCalledAssistant() {
+        val payload = """
+            {"title":"T","url":"https://x","extractionTier":"dom_hydrated","messages":[
+              {"role":"user","segments":[{"type":"text","content":"question"}]},
+              {"role":"","segments":[{"type":"text","content":"unattributed answer"}]},
+              {"role":"assistant","segments":[{"type":"text","content":"answer"}]}
+            ],"unclassifiedTurns":0}
+        """.trimIndent()
+        val parsed = TranscriptExtractor.parseEvaluateJavascriptResult(
+            rawEvalResult = payload,
+            providerId = "x",
+            providerLabel = "X",
+            fallbackUrl = "https://x",
+            fallbackTitle = "T"
+        )
+        assertEquals(2, parsed.messages.size)
+        assertFalse(parsed.messages.any { it.segments.any { segment -> segment.content.contains("unattributed") } })
+        assertTrue(parsed.markdownContent.contains("1 turn(s) on the page could not be given a role"))
+        assertEquals(parsed.partialNote, "1 turn(s) on the page could not be given a role from X's own selectors, " +
+            "so they were left out rather than labelled. This file is missing them.")
     }
 
     @Test

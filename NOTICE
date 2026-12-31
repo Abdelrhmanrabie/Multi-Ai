@@ -1,0 +1,111 @@
+Multi-AI Browser - NOTICE
+=========================
+
+This app is built on the work of other people. This file names every project the source cites, the commit
+it was read at, the licence that project states, what was taken from it, and where in this tree it landed.
+
+Two rules were used to write it, and they are the reason some entries say less than others:
+
+  * Nothing here is inferred. A licence is the one the project states and this tree records; a commit is the
+    one the code cites. Where this tree records a URL for a project, the URL is here. Where it does not, the
+    commit identifies the exact source, and no URL was invented to fill the gap.
+  * "Facts only" means a name, a URL, a key name or a number was taken and no code was. Those entries are
+    marked so, because a reader deciding what obligations apply needs that difference.
+
+Entries
+-------
+
+aihub
+  commit 521dd10aa9aec2cf5e5935bed377d48188f5bf13
+  licence GPL-3.0
+  source https://github.com/foss-aihub/AIHub
+  used The provider catalogue itself (`ais.json`, 162 entries, shipped as `assets/provider_catalog.json`), and
+       the shape of the app bar, the provider drawer, the provider row, the filter dialog, the settings row and
+       the manage screen. The screens are ours; their measurements, grouping and interaction are aihub's.
+  our files data/catalog/ProviderCatalog.kt · ui/components/AiHubStyleAppBar.kt ·
+            ui/components/ProviderDrawerSheet.kt · ui/components/ProviderServiceCard.kt ·
+            ui/components/ProviderFilterDialog.kt · ui/components/SettingsRows.kt ·
+            ui/ProviderManageScreen.kt
+
+promptfold
+  commit b3a5b949a9d00d56740cea61e8527bed17f4355e
+  licence MIT
+  used The per-provider data-layer readers - Gemini's `batchexecute`, DeepSeek's history endpoint, Perplexity's
+       thread endpoint, Kimi's paged proto3 read - and the block taxonomy the transcript integrity line counts.
+  our files scraper/PageDataLayer.kt
+
+ophel
+  commit cc7decd3ace1425a832acfb3076bd090e87a8912
+  licence GPL-3.0
+  used The per-turn hydration checks, the saved prompt store's model, and the Qwen selector pack.
+  our files scraper/HydrationCheck.kt · data/settings/PromptLibrary.kt
+
+chatgpt-exporter
+  commit 84952cf52baef55e8d8d003650331edcfe1fcab2
+  licence MIT
+  used The image export's size limits, its split rule at turn boundaries, and the multi-file archive layout.
+  our files data/export/image/ImageLayout.kt · data/export/BulkExport.kt
+
+ai-chat-exporter
+  commit 24cde81ce7a8fe63ea97165bbf6d7d20b925ffce
+  licence MIT
+  source https://github.com/revivalstack/ai-chat-exporter
+  used Markdown normalisation, and the per-conversation metadata idea - which here lives in the archive's
+       manifest rather than in each conversation file.
+  our files data/export/TranscriptLibrary.kt · data/export/BulkExport.kt
+
+MoveChat
+  commit aaa22af6a6d2cdb1a05886f95209a42e84bc0cfb
+  licence MIT
+  used The PDF document model (a header card, one role line per message, code in its own panel), the page-break
+       rule, the header and footer colours, and the rotation over three ways of delivering a file into a page.
+  our files data/export/pdf/PdfBlocks.kt · data/export/pdf/PdfLayout.kt ·
+            data/export/pdf/TranscriptPdfWriter.kt · scraper/AttachmentRotation.kt
+
+ChatHub
+  commit 852efba00ca7f2888093510b3add33f3ee01dc9b
+  licence GPL-3.0
+  used The shape of the share flow: the sentence naming the host and saying the link is public, printed before
+       the button, and the upload happening only on a yes. No upload destination ships in this build.
+  our files data/share/ShareRules.kt
+
+ace
+  commit d1ff138c9ab7061462e2178753e0177e422454df
+  licence AGPL-3.0
+  used Facts only - one token key name, used to corroborate a reader this app already had. No code was taken.
+  our files scraper/PageDataLayer.kt
+
+Multi-Web-Chat
+  commit a4d482f
+  licence GPL-3.0
+  used Facts only - provider URLs, and the `start_url` values the catalogue's entries were checked against.
+  our files scraper/ScraperConfigRepository.kt
+
+har-schema
+  commit c01b2e4
+  licence ISC
+  used The HAR 1.2 field shape the diagnostic export writes. Its licence reads "Permission to use, copy,
+       modify, and/or distribute this software for any purpose with or without fee is hereby granted".
+  our files scraper/HarExport.kt
+
+Cited for a pattern, with no licence recorded in this tree
+----------------------------------------------------------
+These names appear in the source as the origin of a pattern - an ordering, a lifecycle, a way of arranging a
+call. The code does not record a licence for any of them, so none is stated here rather than guessed. If any
+of them is used beyond a pattern, its licence needs to be established before this build is distributed.
+
+  NativeAlpha   the domain-partitioned account container, and the cookie handling around it
+                (webview/SessionIsolationManager.kt, webview/WebViewPool.kt)
+  Hermit        the same lifecycle pattern, named beside it
+  DuckDuckGo    the reduced user-agent shape (webview/UserAgentSanitizer.kt)
+
+Notes
+-----
+- The three projects this tree cites for ideas rather than for copied code - aihub, MoveChat and
+  ai-chat-exporter - were brought into their existing entries in r333, each with the commit it was read at.
+- The in-code licence mentions were checked against this file in a later round. One disagreed: a comment said
+  har-schema was MIT and this file said ISC. The ISC licence text is the correct one, the comment was corrected,
+  and `LicenceClaimsTest` now fails if a har-schema line ever says MIT again.
+- Where an entry above says "facts only", the fact is in this tree as a string and the project's code is not.
+- This file is also shipped inside the app as `assets/NOTICE.txt`, so the attribution travels with a build that
+  is installed without its source.

@@ -19,6 +19,27 @@ import org.json.JSONObject
  * requests carry `Authorization` and `Cookie`. A diagnostic file that leaks them is worse than no
  * diagnostic, so [SENSITIVE_HEADERS] are replaced before anything is written and the test asserts it.
  * The request URL is redacted too, by [UrlRedaction] — headers were only half of what could leak.
+ *
+ * **What is deliberately absent, and why (r311).** The record shape below was checked against the HAR
+ * schema `har-schema` (ISC, commit c01b2e4; its `LICENSE` reads "Permission to use, copy, modify, and/or
+ * distribute this software for any purpose with or without fee is hereby granted, provided that the above
+ * copyright notice and this permission notice appear in all copies.") — the schema `har-validator` validates
+ * with — and against that
+ * validator's own accepted fixture. Where HAR has a field and this app has no fact to put in it, the field
+ * is left out rather than filled with a plausible value:
+ *
+ * - `request.postData`: the request body of a summarization call is the conversation being handed off.
+ * - `request.queryString`: the URL is redacted before it is written, so the query parameters are not ours
+ *   to publish; an empty array is the format's way of saying the URL carries none.
+ * - `log.pages` / `entry.pageref`: the samples are OkHttp calls, and nothing in this app ties a call to a
+ *   page load, so there is no page to name.
+ * - `entry.serverIPAddress`, `entry.connection`: not recorded anywhere in the app.
+ * - `response.content.compression`: the transfer encoding is not measured.
+ * - `request.cookies` / `response.cookies`: the header carries them and the header is redacted; parsing
+ *   them back out of a header we just hid would undo the redaction.
+ *
+ * The one place the format has no way to say "not measured" is a timing phase, so it gets -1, which the
+ * schema allows (`min: -1`) and which the validator's own fixture uses for the phases that do not apply.
  */
 data class HarSample(
     val startedAtEpochMs: Long,
@@ -100,7 +121,11 @@ object HarExport {
         droppedCalls: Long = 0
     ): String {
         val entries = JSONArray()
-        for (sample in samples) {
+        // r311: entries are ordered by when each call started, not by when the recorder finished
+        // writing it. A viewer draws the document as a waterfall, so a slow call that started first and
+        // ended last belongs above the quick one that finished while it was waiting. The sort is stable,
+        // so calls that started in the same millisecond keep the order they were recorded in.
+        for (sample in samples.sortedBy { it.startedAtEpochMs }) {
             entries.put(entryJson(sample))
         }
         return JSONObject().apply {
@@ -158,9 +183,17 @@ object HarExport {
         })
         put("cache", JSONObject())
         put("timings", JSONObject().apply {
-            put("send", 0)
+            // r311: every phase this app does not measure is -1, the format's own non-value
+            // (`har-schema/lib/timings.json`: each of these is a number with `min: -1`, and the validator's
+            // accepted fixture writes -1 for dns, connect and ssl). `send` and `receive` used to be 0,
+            // which is not "unknown" — it is a measurement of zero time that was never taken.
+            put("blocked", -1)
+            put("dns", -1)
+            put("connect", -1)
+            put("send", -1)
             put("wait", sample.waitMs.coerceAtLeast(0))
-            put("receive", 0)
+            put("receive", -1)
+            put("ssl", -1)
         })
         if (sample.error != null) {
             // The error text is a provider's or a socket's message, and those quote the URL they

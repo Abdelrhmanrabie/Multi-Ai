@@ -304,4 +304,103 @@ class HarExportTest {
         assertEquals("http://localhost:8080/[path]", UrlRedaction.redact("http://user@localhost:8080/v1"))
         assertEquals("https://api.example.com", UrlRedaction.redact("https://api.example.com"))
     }
+
+    // ── r311: the record shape, checked against the schema a validator uses ─────────────────────────
+
+    private fun requireKeys(obj: JSONObject, keys: List<String>, where: String) {
+        for (key in keys) {
+            assertTrue("$where is missing the required field '$key'", obj.has(key))
+        }
+    }
+
+    @Test
+    fun everyRequiredFieldTheHarSchemaNamesIsPresent() {
+        // The required lists below are copied from `har-schema` (MIT, commit c01b2e4), the schema package
+        // `har-validator` validates with, so this test is the validator's own contract rather than a shape
+        // invented here:
+        //   har.json        required: ["log"]
+        //   log.json        required: ["version", "creator", "entries"]
+        //   creator.json    required: ["name", "version"]
+        //   entry.json      required: ["startedDateTime", "time", "request", "response", "cache", "timings"]
+        //   request.json    required: ["method", "url", "httpVersion", "cookies", "headers",
+        //                              "queryString", "headersSize", "bodySize"]
+        //   response.json   required: ["status", "statusText", "httpVersion", "cookies", "headers",
+        //                              "content", "redirectURL", "headersSize", "bodySize"]
+        //   content.json    required: ["size", "mimeType"]
+        //   header.json     required: ["name", "value"]
+        //   timings.json    required: ["send", "wait", "receive"]
+        val document = JSONObject(HarExport.from(listOf(sample(status = 500))))
+        requireKeys(document, listOf("log"), "the document")
+
+        val log = document.getJSONObject("log")
+        requireKeys(log, listOf("version", "creator", "entries"), "log")
+        requireKeys(log.getJSONObject("creator"), listOf("name", "version"), "log.creator")
+        assertEquals("1.2", log.getString("version"))
+
+        val entry = log.getJSONArray("entries").getJSONObject(0)
+        requireKeys(
+            entry,
+            listOf("startedDateTime", "time", "request", "response", "cache", "timings"),
+            "entry"
+        )
+        val request = entry.getJSONObject("request")
+        requireKeys(
+            request,
+            listOf(
+                "method", "url", "httpVersion", "cookies", "headers", "queryString",
+                "headersSize", "bodySize"
+            ),
+            "entry.request"
+        )
+        val response = entry.getJSONObject("response")
+        requireKeys(
+            response,
+            listOf(
+                "status", "statusText", "httpVersion", "cookies", "headers", "content",
+                "redirectURL", "headersSize", "bodySize"
+            ),
+            "entry.response"
+        )
+        requireKeys(response.getJSONObject("content"), listOf("size", "mimeType"), "response.content")
+        requireKeys(entry.getJSONObject("timings"), listOf("send", "wait", "receive"), "entry.timings")
+
+        val header = request.getJSONArray("headers").getJSONObject(0)
+        requireKeys(header, listOf("name", "value"), "a request header")
+    }
+
+    @Test
+    fun aTimingPhaseWeDidNotMeasureIsMinusOneRatherThanZero() {
+        // r311: the schema allows -1 for a phase (`har-schema/lib/timings.json`, every phase is
+        // `number, min: -1`) and the validator's accepted fixture writes -1 for dns, connect and ssl.
+        // A 0 is the other thing a reader can see: a measurement of zero milliseconds, which this app
+        // never took for send or receive.
+        val timings = JSONObject(HarExport.from(listOf(sample())))
+            .getJSONObject("log").getJSONArray("entries").getJSONObject(0)
+            .getJSONObject("timings")
+
+        assertEquals("the wait is the one phase this app measures", 480, timings.getInt("wait"))
+        for (phase in listOf("blocked", "dns", "connect", "send", "receive", "ssl")) {
+            assertEquals("$phase was not measured, so it is the format's non-value", -1, timings.getInt(phase))
+        }
+    }
+
+    @Test
+    fun entriesAreOrderedByWhenEachCallStartedNotWhenItFinished() {
+        // The recorder writes a sample when the call ends, so a slow call that started first arrives
+        // second. A waterfall drawn in arrival order puts the long bar after the short one and the
+        // document stops describing what happened.
+        val early = sample().copy(startedAtEpochMs = 1_800_000_000_000L, waitMs = 5_000, status = 200)
+        val late = sample().copy(startedAtEpochMs = 1_800_000_000_500L, waitMs = 100, status = 201)
+
+        val entries = JSONObject(HarExport.from(listOf(late, early)))
+            .getJSONObject("log").getJSONArray("entries")
+
+        assertEquals(200, entries.getJSONObject(0).getJSONObject("response").getInt("status"))
+        assertEquals(201, entries.getJSONObject(1).getJSONObject("response").getInt("status"))
+        assertTrue(
+            "the document starts at the earliest call",
+            entries.getJSONObject(0).getString("startedDateTime") <
+                entries.getJSONObject(1).getString("startedDateTime")
+        )
+    }
 }

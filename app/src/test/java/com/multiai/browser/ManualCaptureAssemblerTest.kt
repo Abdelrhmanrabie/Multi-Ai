@@ -81,7 +81,10 @@ class ManualCaptureAssemblerTest {
             reachedHistoryBoundary = true,
             duplicateMessageCount = 0,
             extractionTier = "manual_scroll",
-            usedHeuristicFallback = false
+            usedHeuristicFallback = false,
+            // r390: production passes the Parts line the bridge counted as the turns arrived, so the stand-in
+            // header here passes the same one. Without it the comparison was against a header the app never writes.
+            partsNote = TranscriptExtractor.partsNoteFor(messages)
         )
 
         val assembled = ManualCaptureAssembler.assemble(file, header)
@@ -213,5 +216,80 @@ class ManualCaptureAssemblerTest {
         assertTrue("and the other session is untouched", !onDisk.contains("second session turn"))
 
         bridge.abortSession("s2")
+    }
+
+    // ── r312: the count in the file is the count in the body ─────────────────────────────────────────
+
+    @Test
+    fun theHeaderCountsTheTurnsTheBodyHolds() {
+        // The file he opens says "- **Messages**: N". N is now read off the assembly, so it cannot be the
+        // spool's number over a body that dropped turns.
+        val file = spool(
+            Triple(30, 1, message("user", "second question")),
+            Triple(10, 2, message("user", "first question"))
+        )
+
+        val result = ManualCaptureAssembler.assemble(file) { turnCount ->
+            TranscriptExtractor.formatTranscriptHeader(
+                providerLabel = "Claude",
+                sourceUrl = "https://claude.ai/chat/abc",
+                pageTitle = "A chat",
+                messageCount = turnCount,
+                timestampMs = 1_800_000_000_000L
+            )
+        }
+
+        assertEquals(2, result.turnCount)
+        assertTrue("the header counts the body: " + result.markdown, result.markdown.contains("- **Messages**: 2"))
+        assertEquals(
+            "one heading per turn, no more and no fewer",
+            2,
+            Regex("### Turn \\d+").findAll(result.markdown).count()
+        )
+    }
+
+    @Test
+    fun anAssemblyWithNoUsableTurnsLeavesTheSpoolOnDisk() {
+        // A spool whose blocks hold nothing but whitespace: the markers are there, the text is not. The
+        // assembler reports zero, and it must not touch the file - the caller keeps the spool as evidence
+        // rather than writing an empty document over the only copy of the capture.
+        val file = folder.newFile("capture_blank.md")
+        val spoolBytes = """<!--multi-ai-turn pos=10 seq=1-->
+
+
+<!--multi-ai-turn pos=20 seq=2-->
+   
+"""
+        file.writeText(spoolBytes, Charsets.UTF_8)
+
+        val result = ManualCaptureAssembler.assemble(file) { turnCount ->
+            "- **Messages**: $turnCount\n"
+        }
+
+        assertEquals(0, result.turnCount)
+        assertEquals("", result.markdown)
+        assertEquals("the spool is untouched", spoolBytes, file.readText(Charsets.UTF_8))
+    }
+
+    @Test
+    fun aTurnThatCannotBeReadIsCountedRatherThanLostSilently() {
+        // The page counted this turn and handed it over; its text came back empty after the speaker label
+        // was stripped, so there is no block to write. That difference is now a number on the summary.
+        val bridge = com.multiai.browser.scraper.TranscriptStreamBridge()
+        val target = folder.newFile("rejected.md")
+        bridge.startSession("s3", target.absolutePath)
+
+        bridge.onTurn("s3", 1, 10, turnJsonFor("a turn with real text"))
+        bridge.onTurn(
+            "s3",
+            2,
+            20,
+            """{"role":"assistant","segments":[{"type":"text","language":"","content":"   "}]}"""
+        )
+
+        val closed = bridge.closeSession("s3")
+        assertEquals(1, closed?.turns)
+        assertEquals(1, closed?.rejectedTurns)
+        assertEquals("turn_parse_failed", closed?.error)
     }
 }

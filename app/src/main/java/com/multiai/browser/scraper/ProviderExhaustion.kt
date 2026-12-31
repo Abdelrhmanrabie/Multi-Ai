@@ -67,9 +67,17 @@ object ProviderExhaustion {
             remainingMs <= 0L -> "already"
             minutes < 1L -> "in under a minute"
             minutes < 120L -> "in $minutes ${if (minutes == 1L) "minute" else "minutes"}"
-            else -> {
+            // r366: a day is the boundary that was missing. A free tier's allowance usually resets daily, weekly or
+            // monthly, and past two hours the old rule counted in hours for ever: a quota that resets tomorrow read
+            // "in about 24 hours" and one that resets on the first of next month read "in about 720 hours". The
+            // largest unit a person would say is the one to say, so a day and beyond counts in days.
+            minutes < 1_440L -> {
                 val hours = (minutes + 30L) / 60L
                 "in about $hours hours"
+            }
+            else -> {
+                val days = (minutes + 720L) / 1_440L
+                "in about $days ${if (days == 1L) "day" else "days"}"
             }
         }
     }

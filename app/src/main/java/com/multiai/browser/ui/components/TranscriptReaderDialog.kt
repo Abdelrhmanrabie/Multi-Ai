@@ -1,0 +1,265 @@
+package com.multiai.browser.ui.components
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.multiai.browser.data.export.pdf.PdfBlockKind
+import com.multiai.browser.data.export.pdf.PdfBlocks
+import com.multiai.browser.data.local.ChatTranscriptEntity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+private data class ReaderTurn(
+    val heading: String,
+    val role: String,
+    val body: String,
+    val hasCode: Boolean
+)
+
+/**
+ * In-app reader for any saved Markdown transcript, with clickable outline jump pills (Ophel-style),
+ * per-turn copy, and TTS read-aloud.
+ */
+@Composable
+fun TranscriptReaderDialog(
+    transcript: ChatTranscriptEntity,
+    onCopyText: (label: String, text: String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var turns by remember(transcript.id) { mutableStateOf<List<ReaderTurn>?>(null) }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val tts = rememberTtsSpeaker()
+
+    LaunchedEffect(transcript.id, transcript.transcriptFilePath) {
+        val parsed = withContext(Dispatchers.IO) {
+            val md = runCatching { File(transcript.transcriptFilePath).readText(Charsets.UTF_8) }.getOrNull()
+                ?: return@withContext emptyList<ReaderTurn>()
+            val blocks = PdfBlocks.fromMarkdown(md)
+            val grouped = ArrayList<ReaderTurn>()
+            var currentHeading = ""
+            var currentRole = "assistant"
+            val buf = StringBuilder()
+            var hasCode = false
+
+            fun flush() {
+                if (buf.isNotBlank()) {
+                    grouped.add(
+                        ReaderTurn(
+                            heading = currentHeading.ifBlank { "Turn ${grouped.size + 1}" },
+                            role = currentRole,
+                            body = buf.toString().trim(),
+                            hasCode = hasCode
+                        )
+                    )
+                }
+                buf.setLength(0)
+                hasCode = false
+            }
+
+            for (block in blocks) {
+                when (block.kind) {
+                    PdfBlockKind.TITLE, PdfBlockKind.META -> Unit
+                    PdfBlockKind.HEADING -> {
+                        if (block.text.startsWith("Turn ", ignoreCase = true)) {
+                            flush()
+                            currentHeading = block.text
+                            currentRole = "assistant"
+                        } else {
+                            if (buf.isNotEmpty()) buf.append("\n\n")
+                            buf.append(block.text)
+                        }
+                    }
+                    PdfBlockKind.ROLE -> {
+                        currentRole = block.text.lowercase()
+                    }
+                    PdfBlockKind.CODE -> {
+                        hasCode = true
+                        if (buf.isNotEmpty()) buf.append("\n\n")
+                        buf.append("```").append(block.language).append('\n')
+                            .append(block.text).append("\n```")
+                    }
+                    PdfBlockKind.PARAGRAPH -> {
+                        if (buf.isNotEmpty()) buf.append("\n\n")
+                        buf.append(block.text)
+                    }
+                }
+            }
+            flush()
+            grouped
+        }
+        turns = parsed
+    }
+
+    AlertDialog(
+        onDismissRequest = {
+            tts.stop()
+            onDismiss()
+        },
+        title = {
+            Text(
+                text = transcript.pageTitle.ifBlank { transcript.providerLabel },
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        text = {
+            val loaded = turns
+            if (loaded == null) {
+                Text("Loading conversation…", style = MaterialTheme.typography.bodyMedium)
+            } else if (loaded.isEmpty()) {
+                Text(
+                    "No readable turns were found in this transcript file.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            } else {
+                val userOutline = remember(loaded) {
+                    loaded.mapIndexedNotNull { index, turn ->
+                        if (turn.role.equals("user", ignoreCase = true)) index to turn else null
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "${transcript.providerLabel} · ${loaded.size} turns",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (userOutline.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            userOutline.forEach { (idx, q) ->
+                                val preview = q.body.lineSequence().firstOrNull().orEmpty().take(24)
+                                AssistChip(
+                                    onClick = { scope.launch { listState.animateScrollToItem(idx) } },
+                                    label = { Text("Q${idx + 1}: $preview", maxLines = 1) }
+                                )
+                            }
+                        }
+                    }
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 390.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        itemsIndexed(loaded, key = { idx, t -> "${t.heading}_$idx" }) { idx, turn ->
+                            val isUser = turn.role.equals("user", ignoreCase = true)
+                            val speakId = "reader_${transcript.id}_$idx"
+                            val isSpeaking = tts.activeId == speakId
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                tonalElevation = if (isUser) 1.dp else 3.dp,
+                                color = if (isUser) {
+                                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "${turn.heading} · ${turn.role.uppercase()}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Row {
+                                            IconButton(
+                                                onClick = { tts.toggle(speakId, turn.body) },
+                                                modifier = Modifier.size(30.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isSpeaking) Icons.Rounded.Stop else Icons.Rounded.VolumeUp,
+                                                    contentDescription = if (isSpeaking) "Stop" else "Read aloud",
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    onCopyText(turn.heading, turn.body)
+                                                },
+                                                modifier = Modifier.size(30.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.ContentCopy,
+                                                    contentDescription = "Copy turn",
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = turn.body,
+                                        style = if (turn.hasCode) {
+                                            MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+                                        } else {
+                                            MaterialTheme.typography.bodySmall
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                tts.stop()
+                onDismiss()
+            }) {
+                Text("Close")
+            }
+        }
+    )
+}

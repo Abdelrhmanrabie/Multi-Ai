@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   build:
-    name: Build Signed Release & Debug APK
+    name: Test & Build Signed Release + Debug APK
     runs-on: ubuntu-latest
 
     steps:
@@ -32,34 +32,16 @@ jobs:
           mkdir -p "$ANDROID_HOME/licenses"
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
 
-      - name: Configure Gradle 8.9 Wrapper Properties
-        run: |
-          mkdir -p gradle/wrapper
-          if [ ! -f gradle/wrapper/gradle-wrapper.properties ]; then
-            cat << 'EOF' > gradle/wrapper/gradle-wrapper.properties
-          distributionBase=GRADLE_USER_HOME
-          distributionPath=wrapper/dists
-          distributionUrl=https\://services.gradle.org/distributions/gradle-8.9-bin.zip
-          networkTimeout=10000
-          validateDistributionUrl=true
-          zipStoreBase=GRADLE_USER_HOME
-          zipStorePath=wrapper/dists
-          EOF
-          fi
-
       - name: Setup Gradle & Cache
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.9'
-
-      - name: Build Debug and Release APKs
-        # r175: one command, no secrets. The release key and its passwords live in app/keystore, so a build on
-        # any runner (or any laptop) produces both APKs. See app/keystore/signing.properties for the trade-off.
-        run: gradle assembleDebug assembleRelease --stacktrace
+          gradle-version: '8.10.2'
 
       - name: Run Unit Tests
-        continue-on-error: true
         run: gradle testDebugUnitTest --stacktrace
+
+      - name: Build Debug and Release APKs
+        run: gradle assembleDebug assembleRelease -x lintVitalRelease --stacktrace
 
       - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4

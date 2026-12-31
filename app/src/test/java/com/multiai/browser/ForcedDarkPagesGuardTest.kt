@@ -22,16 +22,22 @@ class ForcedDarkPagesGuardTest {
 
     @Test
     fun anImageBackgroundRemovesTheClassInsteadOfLeavingItOn() {
+        // r390: the r176 guard is no longer a branch inside the luminance check. A page whose background is an
+        // image is now one of the ways a page is unproven, and the outcome it has to produce is the same one: ours
+        // comes off the page, and the WebView's own darkening takes it instead of the filter.
         val script = ForcedDarkPages.applyScript()
-        val guardIndex = script.indexOf("bgImage !== 'none'")
-        assertTrue("the guard is missing", guardIndex > 0)
-        val after = script.substring(guardIndex)
-        val guardBody = after.substring(0, after.indexOf("luminance <"))
+        val guardIndex = script.indexOf("if (measured.image)")
+        assertTrue("the image guard is missing", guardIndex > 0)
+        val guardBody = script.substring(guardIndex, script.indexOf("var luminance", guardIndex))
         assertTrue(
             "a page with an image background must have the class removed, not merely skipped",
             guardBody.contains("classList.remove")
         )
         assertFalse(guardBody.contains("classList.add"))
+        assertTrue(
+            "and it must be reported unproven, which is what switches the second mechanism on",
+            guardBody.contains(ForcedDarkPages.VERDICT_UNPROVEN)
+        )
     }
 
     @Test
@@ -63,8 +69,8 @@ class ForcedDarkPagesGuardTest {
         // r176's rule has to survive the restructure: a page with a background image is left alone whatever its
         // colour, and the check has to come first because the colour of such a page says nothing about its look.
         val script = ForcedDarkPages.applyScript()
-        val image = script.indexOf("bgImage !== 'none'")
-        val luminance = script.indexOf("luminance <")
+        val image = script.indexOf("if (measured.image)")
+        val luminance = script.indexOf("var luminance")
         assertTrue(image > 0 && luminance > 0)
         assertTrue("the image guard comes first", image < luminance)
     }

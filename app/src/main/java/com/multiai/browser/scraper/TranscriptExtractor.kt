@@ -27,13 +27,32 @@ data class ExtractedTranscript(
     val codeBlockCount: Int,
     val markdownContent: String,
     val usedHeuristicFallback: Boolean = false,
-    val extractionTier: String = "dom_hydrated", // "session_api" or "dom_hydrated"
+    val extractionTier: String = "dom_hydrated", // "page_data", "session_api", "dom_hydrated" or "manual_scroll"
     /**
      * The selector generation the page resolved to, or null when the profile ships no versions. Recorded
      * so a capture can be explained later: the same profile reads a redesigned page differently, and
      * without this nothing in the transcript says which generation produced it.
      */
     val matchedSelectorVersion: String? = null,
+    /**
+     * r277: which tier read this page - `healed`, `profile` or `structural` - or null when nothing was read. The
+     * transcript carries it so a capture explains itself: the same profile reads a healed page and a broken page
+     * differently, and without this the transcript cannot say which happened.
+     */
+    val matchedTier: String? = null,
+    /** The selector a healed capture used, when [matchedTier] is `healed`. */
+    val healedSelectorUsed: String? = null,
+    /**
+     * r277: the selector the page proposed when only the structural fallback could read it. Stored for the next
+     * capture when it passes [com.multiai.browser.scraper.SelectorHealing.acceptable].
+     */
+    val proposedSelector: String? = null,
+    /**
+     * r278: which data layer produced this capture, when one did - `gemini batchexecute hNvQHb`,
+     * `deepseek history_messages` or `perplexity rest/thread`. Null for every capture the DOM produced, so a
+     * transcript still says which of the two answered.
+     */
+    val dataLayerSource: String? = null,
     /** Absolute path to the transcript file on disk when chunked streaming was used; blank otherwise. */
     val transcriptFilePath: String = "",
     /** First ≤500 chars of the transcript for preview; blank when transcriptFilePath is blank. */
@@ -46,7 +65,25 @@ data class ExtractedTranscript(
      * Turn count for a transcript whose turns were streamed straight to disk and never held here.
      * Zero for every path that builds the message list in memory.
      */
-    val streamedTurnCount: Int = 0
+    val streamedTurnCount: Int = 0,
+    /**
+     * r363: which role's selector found nothing, when the extractor reported one - `turn`, `user` or `assistant`.
+     *
+     * A page that yields no messages and cannot say which selector missed leaves the person with "nothing was
+     * read", which is the sentence this app has produced for a wrong selector, a wrong page and a broken profile
+     * alike. The role is what turns that into something actionable, and it is the provider's own selector that the
+     * sentence names alongside it.
+     */
+    val selectorMiss: String? = null,
+    /**
+     * r377: the sentence this capture's file carries when its read lost pages, or null.
+     *
+     * It is the same string [formatTranscriptMarkdown] writes into the header, so the screen that saved the capture
+     * can show the file's own words instead of composing a second sentence that could drift from it. Only the
+     * endpoint read that counts pages sets it, and only when a page was lost; a scroll capture has no pages at all
+     * and leaves it null, which is why a scroll save can never show a lost-page sentence.
+     */
+    val partialNote: String? = null
 ) {
     /** What to store as this transcript's message count. */
     val effectiveMessageCount: Int
@@ -60,14 +97,22 @@ data class ExtractedTranscript(
  *   ChatGPT (`/c/<id>`, `/g/<gizmo>/c/<id>`, `/share/<id>`, workspace `Chatgpt-Account-Id`,
  *   `mapping`/`current_node` branch traversal, `recipient`/preamble/memory/tool filtering,
  *   continuation node merging, `model_dil_v2.fallbackMarkdown`, Canvas replay, and
- *   `content_references` + Unicode marker cleaning), Claude (`chat_conversations` tree),
- *   and DeepSeek (`history_messages`). Falls back silently on guest/non-200.
+ *   `content_references` + Unicode marker cleaning) and Claude (`chat_conversations` tree).
+ *   DeepSeek's read lives in PageDataLayer (r291); this tier no longer carries a second copy of it.
+ *   Falls back silently on guest/non-200.
  * - Tier 2: Reversed-scroller-aware (`createScrollPosition`) lazy-load hydration with
  *   spinner bounce, `overflowAnchor = 'none'`, virtualized turn snapshot capture
  *   (`[data-turn-key]`, `[data-turn-id-container]`), KaTeX annotation math extraction,
  *   GFM tables/blockquotes/nested lists, dynamic code fences, and `<main>` heuristic fallback.
  */
 object TranscriptExtractor {
+
+    /**
+     * r279: the sentence a transcript carries when the capture stopped at the scroll ceiling. The bulk
+     * export reads it out of the file to decide whether a conversation is partial, so it is a constant here
+     * and not a string typed in two places.
+     */
+    const val HISTORY_BOUNDARY_WARNING = "Reached maximum scroll hydration safety limit"
 
     /**
      * Wraps the page's IntersectionObserver so extraction can fire every registered callback and
@@ -172,6 +217,12 @@ object TranscriptExtractor {
         })();
     """
 
+    /** A list item, at any nesting depth, in either marker style. */
+    private val LIST_ITEM_REGEX = Regex("^(?:[-*+]|\\d{1,3}[.)])\\s+\\S")
+
+    /** `| --- | :---: | ---: |` - the row that makes a pipe run a table. */
+    private val TABLE_SEPARATOR_REGEX = Regex("^\\|?(?:\\s*:?-{1,}:?\\s*\\|)+\\s*$")
+
     private val FENCED_CODE_REGEX = Regex("(`{3,})([a-zA-Z0-9_+.-]*)\\s*\\n([\\s\\S]*?)\\n?\\1")
     private val BACKTICK_RUN_REGEX = Regex("`+")
     private val ESCAPE_TAG_REGEX = Regex("<escape>([\\s\\S]*?)</escape>")
@@ -192,6 +243,148 @@ object TranscriptExtractor {
     private val CANVAS_COMMENT_TOOL = "canmore.comment_textdoc"
     private val FULL_REWRITE_PATTERNS = setOf(".*", "(?s).*", "^.*$", "(?s)^.*$", "[\\s\\S]*", "^[\\s\\S]*$")
 
+    /**
+     * r281: the block types a turn can hold, kept apart instead of flattened into one "text" run.
+     *
+     * This is a classification of the same characters, not a second renderer: every block's [content] is
+     * the source text of that block, unchanged, and [formatTurnBody] writes a non-code block back exactly
+     * as it arrived. So the transcript cannot drift from what the page showed - the worst case is that a
+     * block is labelled `text` when it could have been `table`.
+     *
+     * The order of the checks is the order a Markdown reader applies them, and a block only becomes a
+     * table/list/quote/math block when it actually looks like one: a line starting with `|` with no
+     * separator row under it stays text, because a sentence that begins with a pipe is not a table.
+     */
+    fun classifyTextBlocks(text: String): List<TranscriptSegment> {
+        if (text.isBlank()) return emptyList()
+        val lines = text.split("\n")
+        val blocks = mutableListOf<TranscriptSegment>()
+        var index = 0
+        while (index < lines.size) {
+            val line = lines[index]
+            if (line.isBlank()) {
+                index++
+                continue
+            }
+            val trimmed = line.trimStart()
+            when {
+                trimmed.startsWith("$$") -> {
+                    val (block, next, closed) = takeMathBlock(lines, index)
+                    if (closed) {
+                        blocks.add(TranscriptSegment(type = "math", language = "", content = block.trim()))
+                        index = next
+                    } else {
+                        // r283: an opening `$$` that never closes is not a math block. Treating it as one
+                        // used to swallow the rest of the turn - every paragraph after a stray `$$` became
+                        // math. The line stays text and the lines after it are classified normally.
+                        blocks.add(TranscriptSegment(type = "text", language = "", content = trimmed.trim()))
+                        index += 1
+                    }
+                }
+                trimmed.startsWith("|") -> {
+                    val (block, next, isTable) = takeTableBlock(lines, index)
+                    if (isTable) {
+                        blocks.add(TranscriptSegment(type = "table", language = "", content = block.trim()))
+                        index = next
+                    } else {
+                        // A pipe run with no separator row is prose, so it joins the prose around it
+                        // instead of becoming a text block of its own.
+                        val (tail, after) = takeWhileBlock(lines, next) { isPlainTextLine(it) }
+                        val content = if (tail.isBlank()) block.trim() else (block + "\n" + tail).trim()
+                        blocks.add(TranscriptSegment(type = "text", language = "", content = content))
+                        index = after
+                    }
+                }
+                trimmed.startsWith(">") -> {
+                    val (block, next) = takeWhileBlock(lines, index) { it.trimStart().startsWith(">") }
+                    blocks.add(TranscriptSegment(type = "quote", language = "", content = block.trim()))
+                    index = next
+                }
+                LIST_ITEM_REGEX.containsMatchIn(trimmed) -> {
+                    val (block, next) = takeWhileBlock(lines, index) { candidate ->
+                        val candidateTrimmed = candidate.trimStart()
+                        candidateTrimmed.isBlank() ||
+                            LIST_ITEM_REGEX.containsMatchIn(candidateTrimmed) ||
+                            candidate.startsWith("  ") ||
+                            candidate.startsWith("\t")
+                    }
+                    blocks.add(TranscriptSegment(type = "list", language = "", content = block.trim()))
+                    index = next
+                }
+                else -> {
+                    val (block, next) = takeWhileBlock(lines, index) { candidate ->
+                        isPlainTextLine(candidate)
+                    }
+                    blocks.add(TranscriptSegment(type = "text", language = "", content = block.trim()))
+                    index = next
+                }
+            }
+        }
+        return blocks
+    }
+
+    /**
+     * A line that carries no block of its own: prose, or the blank line between two paragraphs. A blank
+     * line does not end a text block, so a turn that is two paragraphs stays one text block exactly as it
+     * was before blocks existed.
+     */
+    private fun isPlainTextLine(line: String): Boolean {
+        val trimmed = line.trimStart()
+        return trimmed.isBlank() ||
+            (!trimmed.startsWith("$$") &&
+                !trimmed.startsWith("|") &&
+                !trimmed.startsWith(">") &&
+                !LIST_ITEM_REGEX.containsMatchIn(trimmed))
+    }
+
+    private fun takeWhileBlock(
+        lines: List<String>,
+        start: Int,
+        keep: (String) -> Boolean
+    ): Pair<String, Int> {
+        var index = start
+        while (index < lines.size && keep(lines[index])) index++
+        if (index == start) index = start + 1
+        return lines.subList(start, index).joinToString("\n") to index
+    }
+
+    /**
+     * A `$$` fenced math block, closed by a line that ends with `$$` (or the same line).
+     *
+     * The third value says whether it actually closed. An opening `$$` with no closing one is reported as
+     * unclosed rather than swallowing the rest of the turn: only a closed fence is math.
+     */
+    private fun takeMathBlock(lines: List<String>, start: Int): Triple<String, Int, Boolean> {
+        var index = start
+        val first = lines[start].trim()
+        if (first.length > 2 && first.endsWith("$$")) {
+            return Triple(lines[start], start + 1, true)
+        }
+        index++
+        while (index < lines.size) {
+            val line = lines[index].trim()
+            index++
+            if (line.endsWith("$$")) {
+                return Triple(lines.subList(start, index).joinToString("\n"), index, true)
+            }
+        }
+        return Triple(lines[start], start + 1, false)
+    }
+
+    /**
+     * Consecutive `|` lines. It is a table only when a separator row is present, which is the one thing a
+     * Markdown renderer also requires; otherwise the run goes back as text, unaltered.
+     */
+    private fun takeTableBlock(lines: List<String>, start: Int): Triple<String, Int, Boolean> {
+        var index = start
+        var hasSeparator = false
+        while (index < lines.size && lines[index].trimStart().startsWith("|")) {
+            if (TABLE_SEPARATOR_REGEX.matches(lines[index].trim())) hasSeparator = true
+            index++
+        }
+        return Triple(lines.subList(start, index).joinToString("\n"), index, hasSeparator)
+    }
+
     fun splitMarkdownIntoSegments(rawMarkdown: String): List<TranscriptSegment> {
         val text = rawMarkdown.trim()
         if (text.isBlank()) return emptyList()
@@ -202,7 +395,7 @@ object TranscriptExtractor {
             if (match.range.first > cursor) {
                 val before = text.substring(cursor, match.range.first).trim()
                 if (before.isNotBlank()) {
-                    segments.add(TranscriptSegment(type = "text", language = "", content = before))
+                    segments.addAll(classifyTextBlocks(before))
                 }
             }
             val lang = match.groupValues[2].trim().lowercase()
@@ -215,7 +408,7 @@ object TranscriptExtractor {
         if (cursor < text.length) {
             val tail = text.substring(cursor).trim()
             if (tail.isNotBlank()) {
-                segments.add(TranscriptSegment(type = "text", language = "", content = tail))
+                segments.addAll(classifyTextBlocks(tail))
             }
         }
         return segments
@@ -648,7 +841,15 @@ object TranscriptExtractor {
     }
 
     /**
-     * Pure Kotlin parser for ChatGPT `/backend-api/conversation/<id>` JSON payloads
+     * Pure Kotlin parser for ChatGPT `/backend-api/conversation/<id>` JSON payloads.
+     *
+     * r314: the page data layer is now a production caller, so the tier and the reader that answered travel
+     * with the transcript instead of being fixed at "session_api". The classification this parser already
+     * did is the one promptfold's ChatGPT normalizer records
+     * (`packages/core/src/capture/platforms/chatgpt/chatgpt-api.ts:241-270`, MIT, commit b3a5b94): hidden
+     * nodes and the system role are not the conversation, only user and assistant prose addressed to `all`
+     * is, canvas tool nodes are replayed into documents rather than left in the prose, and tool nodes are
+     * plumbing. Nothing about that rule changed this round; only where the payload comes from did.
      * implementing `pionxzh/chatgpt-exporter`'s `mapping` + `current_node` traversal,
      * `recipient`/preamble/memory/tool filtering, `model_dil_v2.fallbackMarkdown`,
      * Canvas replay, continuation merging, and `content_references` citation cleaning.
@@ -656,37 +857,49 @@ object TranscriptExtractor {
     fun parseChatGptConversationJson(
         jsonText: String,
         fallbackTitle: String = "ChatGPT",
-        fallbackUrl: String = "https://chatgpt.com"
+        fallbackUrl: String = "https://chatgpt.com",
+        providerLabel: String = "ChatGPT",
+        extractionTier: String = "session_api",
+        dataLayerSource: String? = null,
+        timestampMs: Long = System.currentTimeMillis(),
+        /** r318: when given, every node's content type is recorded for the file's integrity line. */
+        blockCounter: TranscriptIntegrity.BlockCounter? = null
     ): ExtractedTranscript? {
         val root = try { JSONObject(jsonText) } catch (_: Exception) { return null }
         val mapping = root.optJSONObject("mapping") ?: return null
-        var startNodeId = root.optString("current_node").takeIf { it.isNotBlank() && it != "null" }
-        if (startNodeId == null) {
+        val title = root.optString("title").takeIf { it.isNotBlank() && it != "null" } ?: fallbackTitle
+
+        // r340: the branch is `current_node` walked to the root. When the payload carries no usable
+        // `current_node`, the source exports every message-bearing node ordered by `create_time`
+        // (promptfold chatgpt-api.ts:126-131) instead of guessing a leaf; this used to pick the first childless
+        // node, which silently dropped the other branches of the tree.
+        val currentId = root.optString("current_node").takeIf { it.isNotBlank() && it != "null" }
+            ?.takeIf { mapping.optJSONObject(it) != null }
+        val orderedPairs = mutableListOf<Pair<String, JSONObject>>()
+        if (currentId != null) {
+            val visited = HashSet<String>()
+            var cursor: String? = currentId
+            while (cursor != null && visited.add(cursor)) {
+                val node = mapping.optJSONObject(cursor) ?: break
+                orderedPairs.add(cursor to node)
+                val parent = node.optString("parent")
+                cursor = parent.takeIf { it.isNotBlank() && it != "null" }
+            }
+            orderedPairs.reverse()
+        } else {
             val keys = mapping.keys()
+            val byTime = mutableListOf<Triple<String, JSONObject, Double>>()
             while (keys.hasNext()) {
                 val key = keys.next()
                 val node = mapping.optJSONObject(key) ?: continue
-                val children = node.optJSONArray("children")
-                if (children == null || children.length() == 0) {
-                    startNodeId = key
-                    break
-                }
+                val message = node.optJSONObject("message") ?: continue
+                val created = message.optDouble("create_time", 0.0)
+                byTime.add(Triple(key, node, if (created.isNaN()) 0.0 else created))
             }
+            byTime.sortBy { it.third }
+            for ((key, node, _) in byTime) orderedPairs.add(key to node)
+            if (orderedPairs.isEmpty()) return null
         }
-        if (startNodeId == null) return null
-        val title = root.optString("title").takeIf { it.isNotBlank() && it != "null" } ?: fallbackTitle
-
-        // Traverse leaf -> root, stopping at root (no parent)
-        val orderedPairs = mutableListOf<Pair<String, JSONObject>>()
-        val visited = HashSet<String>()
-        var cursor: String? = startNodeId
-        while (cursor != null && visited.add(cursor)) {
-            val node = mapping.optJSONObject(cursor) ?: break
-            orderedPairs.add(cursor to node)
-            val parent = node.optString("parent")
-            cursor = parent.takeIf { it.isNotBlank() && it != "null" }
-        }
-        orderedPairs.reverse()
 
         // Detect official-export preambles (assistant text with missing recipient immediately followed by thoughts/reasoning_recap)
         val preambleNodeIds = HashSet<String>()
@@ -709,15 +922,13 @@ object TranscriptExtractor {
         val canvasDocs = HashMap<String, ChatGptCanvasDoc>()
         val canvasReplacements = HashMap<String, ProcessedChatGptNode>()
         for ((id, node) in orderedPairs) {
-            val reply = node.optJSONObject("message") ?: continue
-            val author = reply.optJSONObject("author") ?: continue
-            if (author.optString("role").lowercase() != "tool") continue
-            val toolName = author.optString("name")
-            if (toolName != CANVAS_CREATE_TOOL && toolName != CANVAS_UPDATE_TOOL && toolName != CANVAS_COMMENT_TOOL) continue
-
-            val parentId = node.optString("parent").takeIf { it.isNotBlank() && it != "null" } ?: continue
-            val callMsg = mapping.optJSONObject(parentId)?.optJSONObject("message") ?: continue
-            if (callMsg.optString("recipient") != toolName) continue
+            // r340: two keyings for a canvas node, both accepted. Ours (a `tool`-role reply whose parent call
+            // names the tool) is unchanged; the source's (an assistant node whose `recipient` starts
+            // `canmore.`, carrying its own call and metadata) is added beside it.
+            val resolved = chatGptCanvasCall(node, mapping) ?: continue
+            val callMsg = resolved.first
+            val reply = resolved.second
+            val toolName = resolved.third
 
             val canvasMeta = reply.optJSONObject("metadata")?.optJSONObject("canvas") ?: continue
             if (canvasMeta.optBoolean("is_failure", false)) continue
@@ -848,6 +1059,10 @@ object TranscriptExtractor {
 
             val contentObj = msg.optJSONObject("content") ?: continue
             val contentType = contentObj.optString("content_type", "text").lowercase()
+            blockCounter?.record(
+                ProviderBlockClassifier.chatGpt(contentType, contentObj.toString()),
+                id
+            )
             if (contentType == "thoughts" ||
                 contentType == "reasoning_recap" ||
                 contentType == "model_editable_context" ||
@@ -1089,33 +1304,89 @@ object TranscriptExtractor {
         if (messages.isEmpty()) return null
         val codeCount = messages.sumOf { m -> m.segments.count { it.type == "code" } }
         val markdown = formatTranscriptMarkdown(
-            providerLabel = "ChatGPT",
+            providerLabel = providerLabel,
             sourceUrl = fallbackUrl,
             pageTitle = title,
-            messages = messages
-       ,
-            extractionTier = "session_api"
+            messages = messages,
+            timestampMs = timestampMs,
+            extractionTier = extractionTier,
+            dataLayerSource = dataLayerSource,
+            integrity = blockCounter?.report()
         )
         return ExtractedTranscript(
             providerId = "chatgpt",
-            providerLabel = "ChatGPT",
+            providerLabel = providerLabel,
             sourceUrl = fallbackUrl,
             pageTitle = title,
             messages = messages,
             codeBlockCount = codeCount,
             markdownContent = markdown,
             usedHeuristicFallback = false,
-            extractionTier = "session_api"
+            extractionTier = extractionTier,
+            dataLayerSource = dataLayerSource
         )
     }
 
     /**
      * Pure Kotlin parser for Claude `/api/organizations/<orgId>/chat_conversations/<id>` JSON.
+     *
+     * r313: it now has a production caller, the page data layer, so it also carries the tier and the reader
+     * that answered, and it classifies content blocks the way promptfold's Claude normalizer does
+     * (`packages/core/src/capture/platforms/claude/artifact-parser.ts:236-279`, MIT, commit b3a5b94): a
+     * `text` block is the turn's text, a `tool_use` block that carries a file is content the page showed the
+     * user and is kept as a named code block, and everything else tool-shaped (bash, str_replace, view,
+     * present_files), every tool result, image and thinking block is not part of the record. A block of a
+     * type this app has never seen is counted and the count reaches the file, rather than being dropped in
+     * silence. Replaying a sandbox session into the final version of each file, which promptfold's
+     * `reconstruct.ts` does, is a different job and is not done here.
      */
+    /**
+     * r340: the canvas call, its reply and the tool name for one node, or null when the node is not a canvas
+     * node - under either keying.
+     *
+     * Ours, unchanged: a `tool`-role reply whose parent is the call whose `recipient` names the tool
+     * (`CANVAS_CREATE_TOOL` and friends). The source's (promptfold chatgpt-api.ts:157-159, :185-218): one
+     * assistant node whose `recipient` starts `canmore.`, whose own content is the call payload and whose own
+     * `metadata.canvas` names the document. A payload of that shape produced no canvas document here before.
+     */
+    private fun chatGptCanvasCall(
+        node: JSONObject,
+        mapping: JSONObject
+    ): Triple<JSONObject, JSONObject, String>? {
+        val message = node.optJSONObject("message") ?: return null
+        val author = message.optJSONObject("author")
+        val role = author?.optString("role")?.lowercase().orEmpty()
+        val recipient = message.optString("recipient").takeIf { it.isNotBlank() && it != "null" }
+
+        if (role == "tool") {
+            val name = author?.optString("name").orEmpty()
+            if (name != CANVAS_CREATE_TOOL && name != CANVAS_UPDATE_TOOL && name != CANVAS_COMMENT_TOOL) return null
+            val parentId = node.optString("parent").takeIf { it.isNotBlank() && it != "null" } ?: return null
+            val callMsg = mapping.optJSONObject(parentId)?.optJSONObject("message") ?: return null
+            if (callMsg.optString("recipient") != name) return null
+            return Triple(callMsg, message, name)
+        }
+
+        if (recipient != null && recipient.startsWith("canmore.")) {
+            val name = when {
+                recipient.contains("create_textdoc") -> CANVAS_CREATE_TOOL
+                recipient.contains("update_textdoc") -> CANVAS_UPDATE_TOOL
+                recipient.contains("comment_textdoc") -> CANVAS_COMMENT_TOOL
+                else -> return null
+            }
+            return Triple(message, message, name)
+        }
+        return null
+    }
+
     fun parseClaudeConversationJson(
         jsonText: String,
         fallbackTitle: String = "Claude",
-        fallbackUrl: String = "https://claude.ai"
+        fallbackUrl: String = "https://claude.ai",
+        providerLabel: String = "Claude",
+        extractionTier: String = "session_api",
+        dataLayerSource: String? = null,
+        timestampMs: Long = System.currentTimeMillis()
     ): ExtractedTranscript? {
         val root = try { JSONObject(jsonText) } catch (_: Exception) { return null }
         val chatMessages = root.optJSONArray("chat_messages") ?: return null
@@ -1150,6 +1421,9 @@ object TranscriptExtractor {
         }
 
         val messages = mutableListOf<ExtractedMessage>()
+        var totalBlocks = 0
+        var classifiedBlocks = 0
+        val unknownBlocks = mutableListOf<TranscriptIntegrity.UnknownBlock>()
         for (item in ordered) {
             val sender = item.optString("sender").lowercase()
             val role = when (sender) {
@@ -1157,71 +1431,99 @@ object TranscriptExtractor {
                 "assistant" -> "assistant"
                 else -> continue
             }
+            val segments = mutableListOf<TranscriptSegment>()
             val contentArray = item.optJSONArray("content")
-            val rawText = if (contentArray != null && contentArray.length() > 0) {
-                buildString {
-                    for (j in 0 until contentArray.length()) {
-                        val block = contentArray.optJSONObject(j) ?: continue
-                        val blockType = block.optString("type", "text").lowercase()
-                        if (blockType == "text") {
-                            val t = ANTML_THINKING_REGEX.replace(block.optString("text"), "").trim()
-                            if (t.isNotBlank()) {
-                                if (isNotEmpty()) append("\n\n")
-                                append(t)
-                            }
+            if (contentArray != null && contentArray.length() > 0) {
+                for (j in 0 until contentArray.length()) {
+                    val block = contentArray.optJSONObject(j) ?: continue
+                    totalBlocks += 1
+                    // r317: one total classifier, ported from promptfold, instead of a `when` that had to
+                    // remember to count what it did not recognise.
+                    when (val kind = ClaudeBlockClassifier.classify(block)) {
+                        is ClaudeBlockClassifier.Kind.Text -> {
+                            classifiedBlocks += 1
+                            val t = ANTML_THINKING_REGEX.replace(kind.text, "").trim()
+                            if (t.isNotBlank()) segments.addAll(splitMarkdownIntoSegments(t))
                         }
+                        is ClaudeBlockClassifier.Kind.Artifact -> {
+                            classifiedBlocks += 1
+                            segments.add(
+                                TranscriptSegment(type = "text", language = "", content = "**" + kind.filename + "**")
+                            )
+                            segments.add(
+                                TranscriptSegment(type = "code", language = kind.language, content = kind.content)
+                            )
+                        }
+                        is ClaudeBlockClassifier.Kind.Tool -> classifiedBlocks += 1
+                        is ClaudeBlockClassifier.Kind.Noise -> classifiedBlocks += 1
+                        is ClaudeBlockClassifier.Kind.Unknown -> unknownBlocks.add(
+                            TranscriptIntegrity.UnknownBlock(
+                                messageUuid = item.optString("uuid"),
+                                hint = kind.hint,
+                                preview = kind.preview
+                            )
+                        )
                     }
                 }
             } else {
-                ANTML_THINKING_REGEX.replace(item.optString("text"), "")
-            }.trim()
+                // The older shape: one flat `text` field, which is one block and one classification.
+                totalBlocks += 1
+                classifiedBlocks += 1
+                val flat = ANTML_THINKING_REGEX.replace(item.optString("text"), "").trim()
+                if (flat.isNotBlank()) segments.addAll(splitMarkdownIntoSegments(flat))
+            }
 
             val attachments = item.optJSONArray("attachments")
-            val attachmentLines = buildList {
-                if (attachments != null) {
-                    for (a in 0 until attachments.length()) {
-                        val att = attachments.optJSONObject(a) ?: continue
-                        val fname = att.optString("file_name").takeIf { it.isNotBlank() && it != "null" }
-                        if (fname != null) add("- Attachment: $fname")
+            if (attachments != null) {
+                for (a in 0 until attachments.length()) {
+                    val att = attachments.optJSONObject(a) ?: continue
+                    val fname = att.optString("file_name").takeIf { it.isNotBlank() && it != "null" }
+                    if (fname != null) {
+                        segments.add(
+                            TranscriptSegment(type = "text", language = "", content = "- Attachment: " + fname)
+                        )
                     }
                 }
-            }.joinToString("\n")
-
-            val bodyText = if (attachmentLines.isNotBlank()) {
-                if (rawText.isNotBlank()) "$rawText\n\n$attachmentLines" else attachmentLines
-            } else {
-                rawText
             }
 
-            if (bodyText.isBlank()) continue
-            val segments = splitMarkdownIntoSegments(bodyText)
-            if (segments.isNotEmpty()) {
-                messages.add(ExtractedMessage(role = role, segments = segments))
-            }
+            val kept = segments.filter { it.content.isNotBlank() }
+            if (kept.isEmpty()) continue
+            messages.add(ExtractedMessage(role = role, segments = kept))
         }
 
         if (messages.isEmpty()) return null
         val codeCount = messages.sumOf { m -> m.segments.count { it.type == "code" } }
+        // r317: the report replaces the single closing sentence r312 wrote. It says how many blocks there
+        // were, how many were understood, and what the ones that were not actually were.
+        val integrity = TranscriptIntegrity.of(
+            totalBlocks = totalBlocks,
+            classifiedBlocks = classifiedBlocks,
+            unknown = unknownBlocks
+        )
         val markdown = formatTranscriptMarkdown(
-            providerLabel = "Claude",
+            providerLabel = providerLabel,
             sourceUrl = fallbackUrl,
             pageTitle = title,
-            messages = messages
-       ,
-            extractionTier = "session_api"
+            messages = messages,
+            timestampMs = timestampMs,
+            extractionTier = extractionTier,
+            dataLayerSource = dataLayerSource,
+            integrity = integrity
         )
         return ExtractedTranscript(
             providerId = "claude",
-            providerLabel = "Claude",
+            providerLabel = providerLabel,
             sourceUrl = fallbackUrl,
             pageTitle = title,
             messages = messages,
             codeBlockCount = codeCount,
             markdownContent = markdown,
             usedHeuristicFallback = false,
-            extractionTier = "session_api"
+            extractionTier = extractionTier,
+            dataLayerSource = dataLayerSource
         )
     }
+
 
     /**
      * Pure Kotlin parser for DeepSeek `/api/v0/chat/history_messages?chat_session_id=<id>&cache_version=0` JSON.
@@ -1231,8 +1533,17 @@ object TranscriptExtractor {
      */
     fun parseDeepSeekHistoryJson(
         jsonText: String,
+        /** r318: when given, every fragment the parser looks at is recorded, so the file can report them. */
+        blockCounter: TranscriptIntegrity.BlockCounter? = null,
         fallbackTitle: String = "DeepSeek",
-        fallbackUrl: String = "https://chat.deepseek.com"
+        fallbackUrl: String = "https://chat.deepseek.com",
+        /**
+         * r278: the payload reaches this parser from the data layer's raw body, not from an in-page
+         * normaliser (r291 removed that branch), so the tier is a parameter instead of a constant. The
+         * default keeps every existing caller and test on the label it had.
+         */
+        extractionTier: String = "session_api",
+        dataLayerSource: String? = null
     ): ExtractedTranscript? {
         val root = try { JSONObject(jsonText) } catch (_: Exception) { return null }
         if (root.has("code") && root.optInt("code", 0) != 0) return null
@@ -1242,7 +1553,13 @@ object TranscriptExtractor {
             ?: root.optJSONObject("biz_data")
             ?: dataObj
             ?: root
-        val chatMessages = bizData.optJSONArray("chat_messages") ?: return null
+        // r338: the source probes three locations for the message array before giving up -
+        // `biz_data.chat_messages`, `biz_data.messages`, `data.messages` (promptfold deepseek-api.ts:48-55) - and
+        // this parser read only the first, so a payload of either other shape was dropped to the DOM.
+        val chatMessages = bizData.optJSONArray("chat_messages")
+            ?: bizData.optJSONArray("messages")
+            ?: dataObj?.optJSONArray("messages")
+            ?: return null
         val sessionObj = bizData.optJSONObject("chat_session")
         val sessionTitle = sessionObj?.optString("title")
             ?.takeIf { it.isNotBlank() && it != "null" && it != "Untitled Chat" }
@@ -1313,6 +1630,10 @@ object TranscriptExtractor {
                 for (j in 0 until fragments.length()) {
                     val frag = fragments.optJSONObject(j) ?: continue
                     val fragType = frag.optString("type").uppercase()
+                    blockCounter?.record(
+                        ProviderBlockClassifier.deepSeek(fragType),
+                        item.optString("message_id")
+                    )
                     when (fragType) {
                         "THINK" -> continue
                         "SEARCH" -> {
@@ -1399,9 +1720,10 @@ object TranscriptExtractor {
             providerLabel = "DeepSeek",
             sourceUrl = fallbackUrl,
             pageTitle = sessionTitle,
-            messages = messages
-       ,
-            extractionTier = "session_api"
+            messages = messages,
+            extractionTier = extractionTier,
+            dataLayerSource = dataLayerSource,
+            integrity = blockCounter?.report()
         )
         return ExtractedTranscript(
             providerId = "deepseek",
@@ -1412,18 +1734,23 @@ object TranscriptExtractor {
             codeBlockCount = codeCount,
             markdownContent = markdown,
             usedHeuristicFallback = false,
-            extractionTier = "session_api"
+            extractionTier = extractionTier,
+            dataLayerSource = dataLayerSource
         )
     }
 
     /**
      * Tier 1: Instant same-origin session-API fetch (`credentials: 'include'`) for logged-in
      * ChatGPT (`/c/<id>`, `/g/<gizmo>/c/<id>`, `/share/<id>` + workspace `Chatgpt-Account-Id`),
-     * Claude (`/chat/<id>`), and DeepSeek (`/a/chat/s/<id>`).
+     * Claude (`/chat/<id>`). DeepSeek is read by PageDataLayer only since r291.
      * Silently falls back (`ok: false, tier: 2`) on guest views, Gemini `batchexecute`, or non-200.
      */
-    fun buildSessionApiFetchScript(providerId: String): String {
+    fun buildSessionApiFetchScript(providerId: String, profile: ScraperProfile? = null): String {
         val safeProvider = JSONObject.quote(providerId.lowercase())
+        // r390: the instant harvest decides a turn's role from this provider's own selectors, so they travel into
+        // the script. A blank selector means "no evidence", which is a turn this reader drops rather than labels.
+        val userSelectorJs = JSONObject.quote(profile?.userMessageSelector.orEmpty())
+        val assistantSelectorJs = JSONObject.quote(profile?.assistantMessageSelector.orEmpty())
         
         // Instant Tier 2 DOM extraction for Gemini and Duck.ai - skip API + hydration loop, harvest DOM immediately
         if (providerId.lowercase() == "gemini" || providerId.lowercase() == "duckai") {
@@ -1600,13 +1927,60 @@ object TranscriptExtractor {
                     
                     // Duck.ai: instant harvest (no virtualization)
                     var messages = [];
+                    // r390: how many turns were read but had no role this reader could establish. They are dropped,
+                    // not guessed, and the count travels into the file's header.
+                    var unclassifiedTurns = 0;
                     if (isDuckAi) {
-                      var allMessages = querySafe(document, '[data-role="user"], [data-testid="user-message"], [data-role="assistant"], [data-testid="assistant-message"], article');
+                      var USER_SEL = $userSelectorJs;
+                      var ASSISTANT_SEL = $assistantSelectorJs;
+                      // A turn's role comes from this provider's own selectors or from the page's own role
+                      // attribute, never from its position in the list. The old body ended with
+                      // `roleAttr.indexOf('user') !== -1 ? 'user' : 'assistant'`, so every turn matched by the
+                      // `article` fallback - which carries neither attribute - was written as an assistant turn,
+                      // including the user's own questions.
+                      function roleOf(node) {
+                        var user = false, assistant = false;
+                        try { user = !!(USER_SEL && node.matches && node.matches(USER_SEL)); } catch (_) {}
+                        try { assistant = !!(ASSISTANT_SEL && node.matches && node.matches(ASSISTANT_SEL)); } catch (_) {}
+                        if (user && !assistant) return 'user';
+                        if (assistant && !user) return 'assistant';
+                        // Both or neither: the page's own attribute decides, and if it says nothing there is no role.
+                        var attr = ((node.getAttribute && (node.getAttribute('data-role') || node.getAttribute('data-testid'))) || '').toLowerCase();
+                        if (attr.indexOf('user') !== -1) return 'user';
+                        if (attr.indexOf('assistant') !== -1) return 'assistant';
+                        return '';
+                      }
+                      var candidates = [];
+                      // r397: Duck.ai's answers render in [data-citation-scope] and carry no role attribute at all - the pair the
+                    // profile shipped with matched nothing, which is why his capture read no turns while the answer sat on
+                    // the page. The site's own markdown scope is the assistant marker.
+                    var allMessages = querySafe(document, '[data-role="user"], [data-testid="user-message"], [data-role="assistant"], [data-testid="assistant-message"], [data-citation-scope], article');
                       allMessages.forEach(function(msg) {
-                        var roleAttr = (msg.getAttribute('data-role') || msg.getAttribute('data-testid') || '').toLowerCase();
-                        var role = roleAttr.indexOf('user') !== -1 ? 'user' : 'assistant';
-                        var md = htmlToMarkdown(msg);
-                        if (md) messages.push({ role: role, content: md });
+                        var role = roleOf(msg);
+                        if (role) { candidates.push({ node: msg, role: role }); return; }
+                        // A container that holds both a question and an answer is not a turn; the turns inside it
+                        // are. Expanding it is still evidence from the provider's own selectors, not a guess.
+                        var innerUser = [];
+                        var innerAssistant = [];
+                        try { innerUser = querySafe(msg, USER_SEL); } catch (_) {}
+                        try { innerAssistant = querySafe(msg, ASSISTANT_SEL); } catch (_) {}
+                        if (innerUser.length || innerAssistant.length) {
+                          innerUser.forEach(function(node) { candidates.push({ node: node, role: 'user' }); });
+                          innerAssistant.forEach(function(node) { candidates.push({ node: node, role: 'assistant' }); });
+                          return;
+                        }
+                        unclassifiedTurns++;
+                      });
+                      // A node that contains another candidate is the wrapper, not the turn.
+                      var flat = candidates;
+                      candidates = flat.filter(function(candidate) {
+                        return !flat.some(function(other) {
+                          return other !== candidate && candidate.node.contains && candidate.node.contains(other.node);
+                        });
+                      });
+                      candidates.forEach(function(candidate) {
+                        var md = htmlToMarkdown(candidate.node);
+                        if (md) messages.push({ role: candidate.role, content: md });
                       });
                     }
                     
@@ -1621,7 +1995,8 @@ object TranscriptExtractor {
                       url: String(window.location.href || ''),
                       usedHeuristicFallback: false,
                       extractionTier: 'instant_dom',
-                      messages: messages
+                      messages: messages,
+                      unclassifiedTurns: unclassifiedTurns
                     };
                     
                     window.__multiAiSessionFetchState = { done: true, ok: true, tier: 1, payload: JSON.stringify(payload) };
@@ -1649,17 +2024,15 @@ object TranscriptExtractor {
 
                 var isChatGpt = host.indexOf('chatgpt.com') !== -1 || host.indexOf('chat.openai.com') !== -1 || providerHint === 'chatgpt';
                 var isClaude = host.indexOf('claude.ai') !== -1 || providerHint === 'claude';
-                var isDeepSeek = host.indexOf('deepseek.com') !== -1 || providerHint === 'deepseek';
 
                 var isChatGptShare = isChatGpt && path.indexOf('/share') === 0 && !/\/continue\/?$/.test(path);
                 var chatGptMatch = isChatGpt
                   ? (path.match(/^\/(?:share(?:\/[a-z]+)?|c|g\/[a-z0-9-]+\/c)\/([a-zA-Z0-9-]+)/i))
                   : null;
                 var claudeMatch = isClaude ? path.match(/^\/chat\/([a-zA-Z0-9-]+)/) : null;
-                var deepSeekMatch = isDeepSeek ? path.match(/^\/a\/chat\/s\/([a-zA-Z0-9_-]+)/) : null;
 
                 // Guest /uc/ URLs, home pages skip straight to Tier 2
-                if (!chatGptMatch && !claudeMatch && !deepSeekMatch) {
+                if (!chatGptMatch && !claudeMatch) {
                   window.__multiAiSessionFetchState = { done: true, ok: false, tier: 2 };
                   return JSON.stringify({ started: false, supported: false, immediate: true, tier: 2 });
                 }
@@ -1714,7 +2087,7 @@ object TranscriptExtractor {
                   state.done = true;
                 }
 
-                function finishSuccess(title, source, messages) {
+                function finishSuccess(title, source, messages, unread) {
                   if (!messages || !messages.length) {
                     finishFail();
                     return;
@@ -1727,7 +2100,10 @@ object TranscriptExtractor {
                     url: href,
                     usedHeuristicFallback: false,
                     extractionTier: 'session_api',
-                    messages: messages
+                    messages: messages,
+                    // r328: the block types the payload declared and this reader did not read. The names are
+                    // the payload's own; nothing here is a taxonomy this app invented.
+                    unread: unread || {}
                   });
                   state.done = true;
                 }
@@ -1894,6 +2270,14 @@ object TranscriptExtractor {
                     }
                   }
 
+                  // r328: every content_type this reader declines to read is counted under the payload's own
+                  // name, so the file can say how many blocks it saw and did not classify.
+                  var unread = {};
+                  function bumpUnread(kind) {
+                    if (!kind) { kind = 'unread'; }
+                    unread[kind] = (unread[kind] || 0) + 1;
+                  }
+
                   var pNodes = [];
                   for (var i = 0; i < ordered.length; i++) {
                     var item = ordered[i];
@@ -1905,14 +2289,14 @@ object TranscriptExtractor {
                     var role = msg.author && msg.author.role ? String(msg.author.role).toLowerCase() : '';
                     if (role === 'system') continue;
                     var cType = String(msg.content.content_type || 'text').toLowerCase();
-                    if (cType === 'thoughts' || cType === 'reasoning_recap' || cType === 'model_editable_context' || cType === 'user_editable_context' || cType === 'tether_browsing_code') continue;
+                    if (cType === 'thoughts' || cType === 'reasoning_recap' || cType === 'model_editable_context' || cType === 'user_editable_context' || cType === 'tether_browsing_code') { bumpUnread(cType); continue; }
                     if (role === 'tool') {
-                      if (msg.author && msg.author.name === 'file_search') continue;
+                      if (msg.author && msg.author.name === 'file_search') { bumpUnread('file_search'); continue; }
                       var hasImg = cType === 'execution_output' && meta.aggregate_result && Array.isArray(meta.aggregate_result.messages) &&
                         meta.aggregate_result.messages.some(function(x) { return x && x.message_type === 'image'; });
                       var hasMultiImg = cType === 'multimodal_text' && Array.isArray(msg.content.parts) &&
                         msg.content.parts.some(function(p) { return p && typeof p === 'object' && p.content_type === 'image_asset_pointer'; });
-                      if (!hasImg && !hasMultiImg) continue;
+                      if (!hasImg && !hasMultiImg) { bumpUnread(cType || 'tool'); continue; }
                     } else if (role !== 'user' && role !== 'assistant') {
                       continue;
                     }
@@ -1949,7 +2333,7 @@ object TranscriptExtractor {
                           else if (part.content_type === 'audio_transcription' && part.text) partsOut.push('[audio] ' + part.text);
                           else if (part.content_type !== 'audio_asset_pointer' && part.content_type !== 'real_time_user_audio_video_asset_pointer' && (part.text || part.content)) {
                             partsOut.push(String(part.text || part.content));
-                          }
+                          } else { bumpUnread(part.content_type || 'part'); }
                         }
                       }
                     } else if (typeof msg.content.text === 'string' && msg.content.text) {
@@ -2004,7 +2388,7 @@ object TranscriptExtractor {
                     var segs = splitSegments(cleaned);
                     if (segs.length > 0) messages.push({ role: mn.role, segments: segs });
                   }
-                  finishSuccess(conv.title, 'chatgpt_backend_api', messages);
+                  finishSuccess(conv.title, 'chatgpt_backend_api', messages, unread);
                 }
 
                 if (chatGptMatch) {
@@ -2051,7 +2435,7 @@ object TranscriptExtractor {
                     }) || orgs[0];
                     var orgId = selectedOrg && selectedOrg.uuid;
                     if (!orgId) throw new Error('missing org uuid');
-                    return fetchJsonWithTimeout('/api/organizations/' + encodeURIComponent(orgId) + '/chat_conversations/' + encodeURIComponent(claudeId) + '?tree=True&rendering_mode=messages&render_all_tools=true', {}, 3500);
+                    return fetchJsonWithTimeout('/api/organizations/' + encodeURIComponent(orgId) + '/chat_conversations/' + encodeURIComponent(claudeId) + '${DataLayerRoutes.CLAUDE_CONVERSATION_QUERY}', {}, 3500);
                   }).then(function(conv) {
                     if (!conv || !Array.isArray(conv.chat_messages)) { finishFail(); return; }
                     var byUuid = {};
@@ -2071,6 +2455,9 @@ object TranscriptExtractor {
                         return (a.index || 0) - (b.index || 0);
                       });
                     }
+                    // r328: Claude's payload declares every block's type; the ones this reader does not read
+                    // are counted under those names.
+                    var claudeUnread = {};
                     var messages = [];
                     for (var i = 0; i < ordered.length; i++) {
                       var item = ordered[i];
@@ -2079,9 +2466,16 @@ object TranscriptExtractor {
                       if (!role) continue;
                       var textOut = '';
                       if (Array.isArray(item.content) && item.content.length) {
-                        textOut = item.content.filter(function(b) { return b && b.type === 'text' && b.text; })
-                          .map(function(b) { return String(b.text).replace(/<antml:thinking[\s\S]*?<\/antml:thinking>/gi, '').trim(); })
-                          .filter(Boolean).join('\n\n');
+                        var keptText = [];
+                        for (var bi = 0; bi < item.content.length; bi++) {
+                          var contentBlock = item.content[bi];
+                          if (contentBlock && contentBlock.type === 'text' && contentBlock.text) {
+                            keptText.push(String(contentBlock.text).replace(/<antml:thinking[\s\S]*?<\/antml:thinking>/gi, '').trim());
+                          } else if (contentBlock && contentBlock.type) {
+                            claudeUnread[contentBlock.type] = (claudeUnread[contentBlock.type] || 0) + 1;
+                          }
+                        }
+                        textOut = keptText.filter(Boolean).join('\n\n');
                       } else if (typeof item.text === 'string') {
                         textOut = item.text.replace(/<antml:thinking[\s\S]*?<\/antml:thinking>/gi, '').trim();
                       }
@@ -2093,131 +2487,11 @@ object TranscriptExtractor {
                       var segs = splitSegments(textOut);
                       if (segs.length > 0) messages.push({ role: role, segments: segs });
                     }
-                    finishSuccess(conv.name, 'claude_org_api', messages);
+                    finishSuccess(conv.name, 'claude_org_api', messages, claudeUnread);
                   }).catch(finishFail);
                   return JSON.stringify({ started: true, supported: true, immediate: false, tier: 1, provider: 'claude' });
                 }
 
-                if (deepSeekMatch) {
-                  var dsId = deepSeekMatch[1];
-                  var dsHeaders = { 'Accept': 'application/json' };
-                  try {
-                    var rawTok = window.localStorage ? window.localStorage.getItem('userToken') : null;
-                    if (rawTok) {
-                      var tokVal = rawTok;
-                      try {
-                        var parsedTok = JSON.parse(rawTok);
-                        if (parsedTok && parsedTok.value) tokVal = parsedTok.value;
-                      } catch (_) {}
-                      if (tokVal) dsHeaders['Authorization'] = 'Bearer ' + tokVal;
-                    }
-                  } catch (_) {}
-                  fetchJsonWithTimeout('/api/v0/chat/history_messages?chat_session_id=' + encodeURIComponent(dsId) + '&cache_version=0', { headers: dsHeaders }, 3500).then(function(res) {
-                    if (!res || (res.code != null && res.code !== 0) || (res.data && res.data.biz_code != null && res.data.biz_code !== 0)) {
-                      finishFail();
-                      return;
-                    }
-                    var biz = (res && res.data && res.data.biz_data) || (res && res.biz_data) || (res && res.data) || res;
-                    var list = biz && biz.chat_messages;
-                    if (!Array.isArray(list)) { finishFail(); return; }
-                    var ordered = list;
-                    var curMsgId = biz.chat_session && biz.chat_session.current_message_id;
-                    if (curMsgId != null && String(curMsgId) !== '') {
-                      var byId = {};
-                      list.forEach(function(item) { if (item && item.message_id != null) byId[String(item.message_id)] = item; });
-                      if (byId[String(curMsgId)]) {
-                        var branch = [];
-                        var seenDs = {};
-                        var cid = String(curMsgId);
-                        while (cid && !seenDs[cid] && byId[cid]) {
-                          seenDs[cid] = true;
-                          branch.push(byId[cid]);
-                          cid = byId[cid].parent_id != null ? String(byId[cid].parent_id) : '';
-                        }
-                        branch.reverse();
-                        ordered = branch;
-                      }
-                    }
-                    var messages = [];
-                    for (var i = 0; i < ordered.length; i++) {
-                      var m = ordered[i];
-                      var r = String(m.role || '').toLowerCase();
-                      var role = (r === 'user' || r === 'human') ? 'user' : ((r === 'assistant' || r === 'model') ? 'assistant' : '');
-                      if (!role) continue;
-                      var dsFiles = [];
-                      var seenDsFiles = {};
-                      function addDsFile(fo) {
-                        if (!fo) return;
-                        var fn = fo.file_name || fo.name || fo.filename || fo.title || fo.content;
-                        if (fn && typeof fn === 'string' && fn.trim() && !seenDsFiles[fn.trim()]) {
-                          seenDsFiles[fn.trim()] = true;
-                          dsFiles.push(fn.trim());
-                        }
-                      }
-                      if (Array.isArray(m.files)) m.files.forEach(addDsFile);
-                      var dsSearchSources = [];
-                      var bodyText = '';
-                      if (Array.isArray(m.fragments) && m.fragments.length) {
-                        m.fragments.forEach(function(f) {
-                          if (!f) return;
-                          var ft = String(f.type || '').toUpperCase();
-                          if (ft === 'SEARCH' && Array.isArray(f.results)) {
-                            f.results.forEach(function(resItem, rIdx) {
-                              if (resItem && resItem.url) {
-                                dsSearchSources.push({
-                                  citeIndex: resItem.cite_index != null ? resItem.cite_index : (rIdx + 1),
-                                  title: resItem.title || '',
-                                  url: resItem.url,
-                                  attribution: resItem.site_name || ''
-                                });
-                              }
-                            });
-                          } else if (ft === 'FILE') {
-                            if (Array.isArray(f.files) && f.files.length) f.files.forEach(addDsFile);
-                            else addDsFile(f);
-                          }
-                        });
-                        bodyText = m.fragments.filter(function(f) {
-                          var ft = f && String(f.type || '').toUpperCase();
-                          return f && ft !== 'THINK' && ft !== 'SEARCH' && ft !== 'FILE' && f.content;
-                        }).map(function(f) { return f.content; }).join('\n\n');
-                      }
-                      if (!bodyText && typeof m.content === 'string') {
-                        bodyText = m.content;
-                      }
-                      bodyText = String(bodyText || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-                      if (role === 'assistant' && dsSearchSources.length) {
-                        if (bodyText) {
-                          bodyText = bodyText.replace(/\[citation:(\d+)\]/gi, function(full, numStr) {
-                            var idx = parseInt(numStr, 10);
-                            var src = dsSearchSources.find(function(s) { return s.citeIndex === idx; }) || dsSearchSources[idx - 1];
-                            return src ? ('(' + fmtSourceLink(src) + ')') : full;
-                          });
-                        }
-                        var seenUrls = {};
-                        var uniqSources = dsSearchSources.filter(function(s) {
-                          if (!s.url || seenUrls[s.url]) return false;
-                          seenUrls[s.url] = true;
-                          return true;
-                        });
-                        if (uniqSources.length) {
-                          var srcBlock = '**Sources:**\n\n' + uniqSources.map(function(s) { return '- ' + fmtSourceLink(s); }).join('\n');
-                          bodyText = bodyText ? (bodyText.replace(/\s+$/, '') + '\n\n' + srcBlock) : srcBlock;
-                        }
-                      }
-                      if (dsFiles.length) {
-                        var attBlock = dsFiles.map(function(fn) { return '- Attachment: ' + fn; }).join('\n');
-                        bodyText = bodyText ? (bodyText.replace(/\s+$/, '') + '\n\n' + attBlock) : attBlock;
-                      }
-                      var segs = splitSegments(bodyText);
-                      if (segs.length > 0) messages.push({ role: role, segments: segs });
-                    }
-                    var rawTitle = biz.chat_session && biz.chat_session.title;
-                    var sessionTitle = (rawTitle && rawTitle !== 'Untitled Chat') ? rawTitle : '';
-                    finishSuccess(sessionTitle, 'deepseek_history_api', messages);
-                  }).catch(finishFail);
-                  return JSON.stringify({ started: true, supported: true, immediate: false, tier: 1, provider: 'deepseek' });
-                }
 
                 finishFail();
                 return JSON.stringify({ started: false, supported: false, immediate: true, tier: 2 });
@@ -2249,9 +2523,21 @@ object TranscriptExtractor {
      * `overflowAnchor = 'none'`, spinner bounce, virtualized turn snapshot capture
      * (`[data-turn-key]`, `[data-turn-id-container]`), MutationObserver + spinner settling,
      * and <500ms short-chat fast exit.
+     *
+     * r320: this is the only copy of the sweep. Its selectors come from [HydrationSelectors], its caller is
+     * [buildHydrationAndExtractionScript], and that entry is what `BrowserViewModel.readDomWithHydration`
+     * injects before a DOM read.
      */
-    fun buildScrollUpHydrationScript(maxDurationMs: Long = 90_000L): String {
-        val safeMaxMs = maxDurationMs.coerceIn(1_000L, 90_000L)
+    fun buildScrollUpHydrationScript(maxDurationMs: Long = HydrationBudget.BASE_MS): String {
+        val safeMaxMs = maxDurationMs.coerceIn(1_000L, HydrationBudget.BASE_MS)
+        // r361: the deadline that moves on progress. The base budget is unchanged; a page that keeps growing
+        // a turn or a taller container pushes it forward, and [HydrationBudget.hardCeilingFor] is where it stops.
+        val hardMaxMs = HydrationBudget.hardCeilingFor(safeMaxMs)
+        val noProgressMs = HydrationBudget.NO_PROGRESS_MS
+        val clockReasonPrefix = HydrationBudget.CLOCK_REASON_PREFIX
+        // r320: the markers are the sweep's own value now, not four literals inside the script.
+        val historyStartArray = HydrationSelectors.HISTORY_START_SELECTORS
+            .joinToString(", ") { "'" + it + "'" }
         return """
             (function() {
               try {
@@ -2275,7 +2561,7 @@ object TranscriptExtractor {
                   return JSON.stringify({ started: true, immediate: true, fastExit: true });
                 }
                 
-                // Default path for ChatGPT, Claude, DeepSeek
+                // Default path for ChatGPT and Claude. DeepSeek left this tier in r291 (PageDataLayer reads it).
                 if (!window.__multiAiIntersectionHookInstalled) {
                   $INTERSECTION_HOOK_SCRIPT
                 }
@@ -2289,9 +2575,10 @@ object TranscriptExtractor {
                 }
                 window.__multiAiHydratedTurnSnapshots = null;
 
-                var TURN_SELECTOR = 'article[data-testid^="conversation-turn-"], [data-turn-key], [data-message-author-role], [data-turn], [data-testid="user-message"], .font-claude-message, .font-claude-response, .ds-markdown';
-                var VIRTUAL_TURN_SELECTOR = '[data-turn-key], [data-turn-id-container], article[data-testid^="conversation-turn-"]';
-                var SPINNER_SELECTOR = '[role="progressbar"], mat-spinner, .loading, [aria-busy="true"], [data-chatgpt-conversation-selection-target] > div > [role="status"]';
+                // r320: read from CaptureSelectors.HydrationSelectors, so a redesign is one edit in one file.
+                var TURN_SELECTOR = '${HydrationSelectors.TURN_SELECTOR}';
+                var VIRTUAL_TURN_SELECTOR = '${HydrationSelectors.VIRTUAL_TURN_SELECTOR}';
+                var SPINNER_SELECTOR = '${HydrationSelectors.SPINNER_SELECTOR}';
 
                 function countRenderedTurns() {
                   try { return document.querySelectorAll(TURN_SELECTOR).length; }
@@ -2299,12 +2586,7 @@ object TranscriptExtractor {
                 }
 
                 function hasExplicitHistoryStartMarker() {
-                  var selectors = [
-                    '[data-testid*="conversation-start" i]',
-                    '[data-testid*="start-of-conversation" i]',
-                    '[data-testid*="history-start" i]',
-                    '[data-testid*="chat-beginning" i]'
-                  ];
+                  var selectors = [$historyStartArray];
                   for (var s = 0; s < selectors.length; s++) {
                     try {
                       var nodes = document.querySelectorAll(selectors[s]);
@@ -2361,6 +2643,16 @@ object TranscriptExtractor {
                 }
 
                 function findScrollContainer() {
+                  // r320: Gemini renders its history inside an <infinite-scroller> and the real scroller is
+                  // that element's parent. This branch came from the duplicate sweep collapsed above; without
+                  // it Gemini's container is missed and the sweep reports no scrollable history.
+                  var geminiScroller = document.querySelector('${HydrationSelectors.GEMINI_SCROLLER_SELECTOR}');
+                  if (geminiScroller) {
+                    var geminiParent = geminiScroller.parentElement;
+                    if (geminiParent && (geminiParent.scrollHeight || 0) > (geminiParent.clientHeight || 0) + 20) {
+                      return geminiParent;
+                    }
+                  }
                   var redesignedRoot = document.querySelector('[data-app-action-timeline-scroll], [data-scroll-root]');
                   if (redesignedRoot && (redesignedRoot.scrollHeight || 0) > (redesignedRoot.clientHeight || 0) + 20) {
                     return redesignedRoot;
@@ -2374,7 +2666,7 @@ object TranscriptExtractor {
                     }
                     cur = cur.parentElement;
                   }
-                  var explicit = document.querySelectorAll('[data-app-action-timeline-scroll], [data-scroll-root], main, [data-testid*="scroll"], [data-test-id*="scroll"], [class*="overflow-y-auto"], [class*="overflow-auto"]');
+                  var explicit = document.querySelectorAll('${HydrationSelectors.SCROLL_ROOT_SELECTOR}');
                   for (var i = 0; i < explicit.length; i++) candidates.push(explicit[i]);
                   var best = document.scrollingElement || document.documentElement || document.body;
                   var bestRange = best ? ((best.scrollHeight || 0) - (best.clientHeight || 0)) : 0;
@@ -2510,6 +2802,9 @@ object TranscriptExtractor {
                   prevTurnCount: countRenderedTurns(),
                   prevScrollHeight: scroller.scrollHeight || 0,
                   lastMutationAt: Date.now(),
+                  // r361: the age of the last turn-count or height change is what decides whether the base
+                  // budget may stop the sweep. See [HydrationBudget.mayStopOnClock].
+                  lastProgressAt: Date.now(),
                   timer: null,
                   observer: null
                 };
@@ -2608,10 +2903,20 @@ object TranscriptExtractor {
                   } catch (_) {}
                 }
 
-                function runCycle() {
+                function budgetStopReason() {
                   var elapsed = Date.now() - state.startedAt;
-                  if (elapsed >= $safeMaxMs || state.iteration >= state.maxIterations) {
-                    finishHydration(false, 'hydration_limit_without_history_boundary');
+                  if (elapsed >= $hardMaxMs) return '${clockReasonPrefix}_still_loading';
+                  if (state.iteration >= state.maxIterations) return 'hydration_iteration_limit';
+                  if (elapsed >= $safeMaxMs && (Date.now() - state.lastProgressAt) >= $noProgressMs) {
+                    return '${clockReasonPrefix}_no_progress';
+                  }
+                  return '';
+                }
+
+                function runCycle() {
+                  var stopReason = budgetStopReason();
+                  if (stopReason) {
+                    finishHydration(false, stopReason);
                     return;
                   }
                   var shouldBounce = state.iteration > 0 && state.consecutiveStableCycles > 0 && hasVisibleSpinner();
@@ -2630,9 +2935,9 @@ object TranscriptExtractor {
 
                   var waitStart = Date.now();
                   function checkSettle() {
-                    var totalElapsed = Date.now() - state.startedAt;
-                    if (totalElapsed >= $safeMaxMs) {
-                      finishHydration(false, 'hydration_limit_without_history_boundary');
+                    var stopReason = budgetStopReason();
+                    if (stopReason) {
+                      finishHydration(false, stopReason);
                       return;
                     }
                     var waitedMs = Date.now() - waitStart;
@@ -2660,6 +2965,8 @@ object TranscriptExtractor {
                       state.topSettleStartedAt = null;
                       state.prevTurnCount = curTurnCount;
                       state.prevScrollHeight = curHeight;
+                      // r361: the page moved, so the clock owes it more time.
+                      state.lastProgressAt = Date.now();
                       var adaptiveBudgetExtendThreshold = Math.max(state.maxIterations * 0.75, 150);
                       if (state.iteration >= adaptiveBudgetExtendThreshold && state.maxIterations < 400) {
                         state.maxIterations = Math.min(400, state.maxIterations + 50);
@@ -2704,431 +3011,42 @@ object TranscriptExtractor {
         """.trimIndent()
     }
 
-    fun buildHydrationAndExtractionScript(): String {
-        return """
-            (function() {
-              try {
-                if (!window.__multiAiIntersectionHookInstalled) {
-                  ${'$'}INTERSECTION_HOOK_SCRIPT
-                }
-                if (window.__multiAiHydrationState) {
-                  if (window.__multiAiHydrationState.timer) {
-                    clearTimeout(window.__multiAiHydrationState.timer);
-                  }
-                  if (window.__multiAiHydrationState.observer) {
-                    try { window.__multiAiHydrationState.observer.disconnect(); } catch (_) {}
-                  }
-                }
-                window.__multiAiHydratedTurnSnapshots = null;
-
-                var TURN_SELECTOR = 'user-query, model-response, [data-test-id="user-query"], [data-test-id="model-response"], article[data-testid^="conversation-turn-"], [data-turn-key], [data-message-author-role], [data-turn], [data-testid="user-message"], .font-claude-message, .font-claude-response, .ds-markdown, .query-container, .response-container';
-                var VIRTUAL_TURN_SELECTOR = '[data-turn-key], [data-turn-id-container], article[data-testid^="conversation-turn-"], user-query, model-response, [data-test-id="user-query"], [data-test-id="model-response"]';
-                var SPINNER_SELECTOR = '[role="progressbar"], mat-spinner, .loading, [aria-busy="true"], [data-chatgpt-conversation-selection-target] > div > [role="status"]';
-
-                function countRenderedTurns() {
-                  try { return document.querySelectorAll(TURN_SELECTOR).length; }
-                  catch (_) { return 0; }
-                }
-
-                function hasExplicitHistoryStartMarker() {
-                  var selectors = [
-                    '[data-testid*="conversation-start" i]',
-                    '[data-testid*="start-of-conversation" i]',
-                    '[data-testid*="history-start" i]',
-                    '[data-testid*="chat-beginning" i]'
-                  ];
-                  for (var s = 0; s < selectors.length; s++) {
-                    try {
-                      var nodes = document.querySelectorAll(selectors[s]);
-                      for (var i = 0; i < nodes.length; i++) {
-                        var node = nodes[i];
-                        var rect = node.getBoundingClientRect ? node.getBoundingClientRect() : { width: 0, height: 0 };
-                        var style = window.getComputedStyle ? window.getComputedStyle(node) : null;
-                        if (rect.width > 0 && rect.height > 0 && (!style || (style.display !== 'none' && style.visibility !== 'hidden'))) return true;
-                      }
-                    } catch (_) {}
-                  }
-                  return false;
-                }
-
-                function promoteLazyResources() {
-                  try {
-                    if (typeof window.__multiAiTriggerAllIntersections === 'function') {
-                      window.__multiAiTriggerAllIntersections();
-                    }
-                    var lazyEls = document.querySelectorAll('[loading="lazy"], [data-src], [data-srcset]');
-                    for (var i = 0; i < lazyEls.length; i++) {
-                      var el = lazyEls[i];
-                      if (el.getAttribute('loading') === 'lazy') {
-                        el.setAttribute('loading', 'eager');
-                      }
-                      var dataSrc = el.getAttribute('data-src');
-                      if (dataSrc && !el.getAttribute('src')) {
-                        el.setAttribute('src', dataSrc);
-                      }
-                      var dataSrcset = el.getAttribute('data-srcset');
-                      if (dataSrcset && !el.getAttribute('srcset')) {
-                        el.setAttribute('srcset', dataSrcset);
-                      }
-                    }
-                    try { window.dispatchEvent(new Event('scroll')); } catch (_) {}
-                    try { window.dispatchEvent(new Event('resize')); } catch (_) {}
-                    try { window.dispatchEvent(new CustomEvent('single-file-lazy-loaded')); } catch (_) {}
-                  } catch (_) {}
-                }
-
-                function hasVisibleSpinner() {
-                  try {
-                    var nodes = document.querySelectorAll(SPINNER_SELECTOR);
-                    for (var i = 0; i < nodes.length; i++) {
-                      var el = nodes[i];
-                      if (!el) continue;
-                      var rect = el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 0, height: 0 };
-                      var style = window.getComputedStyle ? window.getComputedStyle(el) : null;
-                      var hidden = style && (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0');
-                      if (!hidden && (rect.width > 0 || rect.height > 0)) return true;
-                    }
-                  } catch (_) {}
-                  return false;
-                }
-
-                function findScrollContainer() {
-                  var redesignedRoot = document.querySelector('[data-app-action-timeline-scroll], [data-scroll-root]');
-                  if (redesignedRoot && (redesignedRoot.scrollHeight || 0) > (redesignedRoot.clientHeight || 0) + 20) {
-                    return redesignedRoot;
-                  }
-                  // Gemini-specific scroll container patterns
-                  var geminiScroller = document.querySelector('infinite-scroller, [data-test-id="chat-history-container"], conversation-container');
-                  if (geminiScroller) {
-                    var geminiParent = geminiScroller.parentElement;
-                    if (geminiParent && (geminiParent.scrollHeight || 0) > (geminiParent.clientHeight || 0) + 20) {
-                      return geminiParent;
-                    }
-                  }
-                  var candidates = [];
-                  var turn = document.querySelector(TURN_SELECTOR);
-                  var cur = turn ? turn.parentElement : null;
-                  while (cur && cur !== document.body && cur !== document.documentElement) {
-                    if ((cur.scrollHeight || 0) > (cur.clientHeight || 0) + 20) {
-                      candidates.push(cur);
-                    }
-                    cur = cur.parentElement;
-                  }
-                  var explicit = document.querySelectorAll('[data-app-action-timeline-scroll], [data-scroll-root], main, infinite-scroller, [data-testid*="scroll"], [data-test-id*="scroll"], [class*="overflow-y-auto"], [class*="overflow-auto"]');
-                  for (var i = 0; i < explicit.length; i++) candidates.push(explicit[i]);
-                  var best = document.scrollingElement || document.documentElement || document.body;
-                  var bestRange = best ? ((best.scrollHeight || 0) - (best.clientHeight || 0)) : 0;
-                  for (var j = 0; j < candidates.length; j++) {
-                    var el = candidates[j];
-                    if (!el) continue;
-                    var range = (el.scrollHeight || 0) - (el.clientHeight || 0);
-                    if (range > bestRange) {
-                      best = el;
-                      bestRange = range;
-                    }
-                  }
-                  return best;
-                }
-
-                function createScrollPosition(scrollRoot) {
-                  var max = function() {
-                    return Math.max(0, (scrollRoot.scrollHeight || 0) - (scrollRoot.clientHeight || 0));
-                  };
-                  var initialTop = scrollRoot.scrollTop || 0;
-                  var reversed = initialTop < 0;
-                  if (!reversed && max() > 0) {
-                    try {
-                      scrollRoot.scrollTop = -1;
-                      reversed = (scrollRoot.scrollTop || 0) < 0;
-                      scrollRoot.scrollTop = initialTop;
-                    } catch (_) {
-                      reversed = false;
-                    }
-                  }
-                  return {
-                    reversed: reversed,
-                    max: max,
-                    get: function() { return reversed ? ((scrollRoot.scrollTop || 0) + max()) : (scrollRoot.scrollTop || 0); },
-                    set: function(top) {
-                      var target = reversed ? (top - max()) : top;
-                      scrollRoot.scrollTop = target;
-                      scrollRoot.dispatchEvent(new Event('scroll', { bubbles: true }));
-                    }
-                  };
-                }
-
-                var scroller = findScrollContainer();
-                var position = scroller ? createScrollPosition(scroller) : null;
-                var distanceFromTop = position ? position.get() : (window.scrollY || 0);
-                var renderedTurns = countRenderedTurns();
-                var spinnerVisible = hasVisibleSpinner();
-                var hasScrollableRange = Boolean(scroller && position && (scroller.scrollHeight - scroller.clientHeight) > 40);
-                var canConfirmStaticShortChat = renderedTurns < 6 || hasExplicitHistoryStartMarker();
-                if (!hasScrollableRange && !spinnerVisible && canConfirmStaticShortChat && distanceFromTop <= 5) {
-                  promoteLazyResources();
-                  window.__multiAiHydrationState = { done: true, fastExit: true, historyBoundaryReached: true, virtualizedSweepComplete: true, completionReason: 'no_scrollable_history', iteration: 0, iterations: 0, turns: renderedTurns };
-                  return JSON.stringify({ started: true, immediate: true, fastExit: true });
-                }
-                if (!hasScrollableRange) {
-                  window.__multiAiHydrationState = { done: true, fastExit: false, historyBoundaryReached: false, virtualizedSweepComplete: false, completionReason: 'scroll_container_missing_for_long_history', iteration: 0, iterations: 0, turns: renderedTurns };
-                  return JSON.stringify({ started: false, immediate: true, reason: 'scroll_container_missing_for_long_history' });
-                }
-
-                var origOverflowAnchor = scroller.style ? scroller.style.overflowAnchor : '';
-                try { if (scroller.style) scroller.style.overflowAnchor = 'none'; } catch (_) {}
-
-                var capturedMap = {};
-                var capturedOrder = [];
-                var capturedTextHashes = {};
-                var captureSeq = 0;
-                var isVirtualizedThread = Boolean(document.querySelector('[data-turn-key], [data-turn-id-container]'));
-
-                // A cheap content fingerprint, used as the second dedupe guard: the page can
-                // re-create an element for the same turn, and identical text is the same turn
-                // whichever element it arrived in.
-                function captureTextHash(node) {
-                  try {
-                    var text = (node.innerText || node.textContent || '').replace(/\s+/g, ' ').trim();
-                    if (!text) return '';
-                    var hash = 5381;
-                    var limit = Math.min(text.length, 4000);
-                    for (var h = 0; h < limit; h++) {
-                      hash = ((hash * 33) ^ text.charCodeAt(h)) >>> 0;
-                    }
-                    return text.length + ':' + hash.toString(36);
-                  } catch (_) {
-                    return '';
-                  }
-                }
-
-                function captureVisibleVirtualizedTurns() {
-                  if (!isVirtualizedThread) return;
-                  try {
-                    var scrollerRect = scroller.getBoundingClientRect ? scroller.getBoundingClientRect() : { top: 0 };
-                    var curTopOffset = position.get();
-                    var nodes = document.querySelectorAll(VIRTUAL_TURN_SELECTOR);
-                    for (var i = 0; i < nodes.length; i++) {
-                      var node = nodes[i];
-                      if (!node || !node.isConnected) continue;
-                      if (node.offsetHeight === 0 && node.getBoundingClientRect && node.getBoundingClientRect().height === 0) continue;
-                      // Identity first. The old key fell back to the node's pixel offset, so the same
-                      // turn re-read on a later scroll pass got a fresh key and was captured again:
-                      // that is where runs of two to five identical turns came from. The element's
-                      // own data-testid is deliberately not used, because providers reuse the same
-                      // value on every turn.
-                      if (!node.__multiAiCaptureId) {
-                        node.__multiAiCaptureId = 'n' + (++captureSeq);
-                      }
-                      var key = (node.dataset && (node.dataset.turnKey || node.dataset.turnIdContainer))
-                        || node.__multiAiCaptureId;
-                      if (!key || key === 'client-created-root' || capturedMap[key]) continue;
-                      var textHash = captureTextHash(node);
-                      if (textHash && capturedTextHashes[textHash]) continue;
-                      if (textHash) capturedTextHashes[textHash] = true;
-                      var innerTurn = node.querySelector && node.querySelector('[data-testid^="conversation-turn-"], [data-message-author-role], [data-turn]');
-                      var cloneSource = (node.hasAttribute('data-turn-key') || node.matches('article[data-testid^="conversation-turn-"]'))
-                        ? node
-                        : (innerTurn || node);
-                      var topPos = (node.getBoundingClientRect ? (node.getBoundingClientRect().top - scrollerRect.top) : 0) + curTopOffset;
-                      capturedMap[key] = { key: key, top: topPos, node: cloneSource.cloneNode(true) };
-                      capturedOrder.push(capturedMap[key]);
-                    }
-                  } catch (_) {}
-                }
-
-                var state = {
-                  done: false,
-                  startedAt: Date.now(),
-                  iteration: 0,
-                  maxIterations: 200,
-                  consecutiveStableCycles: 0,
-                  topStableCycles: 0,
-                  topSettleStartedAt: null,
-                  historyBoundaryReached: false,
-                  virtualizedSweepComplete: false,
-                  completionReason: 'hydrating',
-                  prevTurnCount: countRenderedTurns(),
-                  prevScrollHeight: scroller.scrollHeight || 0,
-                  lastMutationAt: Date.now(),
-                  timer: null,
-                  observer: null
-                };
-                window.__multiAiHydrationState = state;
-
-                if (typeof MutationObserver !== 'undefined') {
-                  state.observer = new MutationObserver(function() {
-                    state.lastMutationAt = Date.now();
-                  });
-                  try {
-                    state.observer.observe(scroller, { childList: true, subtree: true, characterData: true, attributes: true });
-                  } catch (_) {}
-                }
-
-                function finishHydration(reachedHistoryBoundary, reason) {
-                  promoteLazyResources();
-                  if (typeof window.__multiAiTriggerAllIntersections === 'function') {
-                    window.__multiAiTriggerAllIntersections();
-                  }
-                  if (state.observer) {
-                    try { state.observer.disconnect(); } catch (_) {}
-                    state.observer = null;
-                  }
-                  if (capturedOrder.length > 0) {
-                    capturedOrder.sort(function(a, b) { return a.top - b.top; });
-                    window.__multiAiHydratedTurnSnapshots = capturedOrder.map(function(entry) { return entry.node; });
-                  }
-                  state.historyBoundaryReached = Boolean(reachedHistoryBoundary);
-                  state.completionReason = reason || (reachedHistoryBoundary ? 'top_stable' : 'limit_without_boundary');
-                  state.capturedTurnCount = capturedOrder.length;
-                  state.virtualizedSweepComplete = !isVirtualizedThread || reason === 'top_boundary_and_virtualized_sweep';
-                  try {
-                    if (scroller.style) scroller.style.overflowAnchor = origOverflowAnchor || '';
-                    if (position.reversed) {
-                      scroller.scrollTop = 0;
-                    } else {
-                      if (scroller.scrollTo) {
-                        scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
-                      }
-                      scroller.scrollTop = scroller.scrollHeight;
-                    }
-                  } catch (_) {}
-                  // Allow 400ms for final DOM hydration at top before extraction runs
-                  state.timer = setTimeout(function() {
-                    state.done = true;
-                  }, 400);
-                }
-
-                function sweepDownVirtualized() {
-                  if (!isVirtualizedThread) {
-                    finishHydration(true, 'top_boundary_stable');
-                    return;
-                  }
-                  var sweepSteps = 0;
-                  var sweepStartedAt = Date.now();
-                  function stepDown() {
-                    captureVisibleVirtualizedTurns();
-                    var elapsed = Date.now() - state.startedAt;
-                    var prevTop = position.get();
-                    if (prevTop >= position.max() - 2) {
-                      finishHydration(true, 'top_boundary_and_virtualized_sweep');
-                      return;
-                    }
-                    if (sweepSteps >= 240 || Date.now() - sweepStartedAt >= 60_000) {
-                      finishHydration(false, 'virtualized_sweep_limit');
-                      return;
-                    }
-                    sweepSteps += 1;
-                    var step = Math.max((scroller.clientHeight || 600) * 0.85, 480);
-                    position.set(Math.min(position.max(), prevTop + step));
-                    state.timer = setTimeout(stepDown, 160);
-                  }
-                  state.timer = setTimeout(stepDown, 180);
-                }
-
-                function triggerScrollTop(bounceFirst) {
-                  try {
-                    promoteLazyResources();
-                    if (typeof window.__multiAiTriggerAllIntersections === 'function') {
-                      window.__multiAiTriggerAllIntersections();
-                    }
-                    if (bounceFirst) {
-                      position.set(Math.min(position.max(), (scroller.clientHeight || 600) * 2));
-                    }
-                    var cur = position.get();
-                    var stepSize = Math.max((scroller.clientHeight || 600) * 1.5, 900);
-                    if (cur > stepSize) {
-                      position.set(Math.max(0, cur - stepSize));
-                    }
-                    position.set(1);
-                    position.set(0);
-                    scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: -800, bubbles: true, cancelable: true }));
-                    if (typeof window.dispatchEvent === 'function') {
-                      window.dispatchEvent(new Event('resize'));
-                    }
-                  } catch (_) {}
-                }
-
-                function runCycle() {
-                  var elapsed = Date.now() - state.startedAt;
-                  if (elapsed >= safeMaxMs || state.iteration >= state.maxIterations) {
-                    finishHydration(false, 'hydration_limit_without_history_boundary');
-                    return;
-                  }
-                  var shouldBounce = state.iteration > 0 && state.consecutiveStableCycles > 0 && hasVisibleSpinner();
-                  state.iteration += 1;
-                  state.prevTurnCount = countRenderedTurns();
-                  state.prevScrollHeight = scroller.scrollHeight || 0;
-                  triggerScrollTop(shouldBounce);
-                  captureVisibleVirtualizedTurns();
-
-                    var safeMaxMs=10000;
-                  var waitStart = Date.now();
-                  function checkSettle() {
-                    var totalElapsed = Date.now() - state.startedAt;
-                    if (totalElapsed >= safeMaxMs) {
-                      finishHydration(false, 'hydration_limit_without_history_boundary');
-                      return;
-                    }
-                    var waitedMs = Date.now() - waitStart;
-                    var spinnerActive = hasVisibleSpinner();
-                    var recentMutation = (Date.now() - state.lastMutationAt) < 400;
-                    if (waitedMs < 1800 || ((spinnerActive || recentMutation) && waitedMs < 3500)) {
-                      state.timer = setTimeout(checkSettle, 250);
-                      return;
-                    }
-                    captureVisibleVirtualizedTurns();
-                    var curTurnCount = countRenderedTurns();
-                    var curHeight = scroller.scrollHeight || 0;
-                    var grew = curTurnCount > state.prevTurnCount || curHeight > state.prevScrollHeight + 16;
-                    if (grew) {
-                      state.consecutiveStableCycles = 0;
-                      state.topStableCycles = 0;
-                      state.topSettleStartedAt = null;
-                      state.prevTurnCount = curTurnCount;
-                      state.prevScrollHeight = curHeight;
-                      var adaptiveBudgetExtendThreshold = Math.max(state.maxIterations * 0.75, 150);
-                      if (state.iteration >= adaptiveBudgetExtendThreshold && state.maxIterations < 400) {
-                        state.maxIterations = Math.min(400, state.maxIterations + 50);
-                      }
-                    } else {
-                      state.consecutiveStableCycles += 1;
-                    }
-                    var atHistoryTop = position.get() <= 2;
-                    if (atHistoryTop && !spinnerActive && !recentMutation && !grew) {
-                      if (state.topSettleStartedAt === null) {
-                        state.topSettleStartedAt = Date.now();
-                      }
-                      var settledAtTopFor = Date.now() - state.topSettleStartedAt;
-                      if (settledAtTopFor >= 2500) {
-                        state.historyBoundaryReached = true;
-                        sweepDownVirtualized();
-                        return;
-                      }
-                      state.topStableCycles += 1;
-                    } else {
-                      state.topStableCycles = 0;
-                      state.topSettleStartedAt = null;
-                    }
-                    var explicitStart = atHistoryTop && !spinnerActive && !recentMutation && hasExplicitHistoryStartMarker();
-                    if (explicitStart || state.topStableCycles >= 8) {
-                      state.historyBoundaryReached = true;
-                      sweepDownVirtualized();
-                      return;
-                    }
-                    state.timer = setTimeout(runCycle, 120);
-                  }
-                  state.timer = setTimeout(checkSettle, 1800);
-                }
-
-                runCycle();
-                return JSON.stringify({ started: true, immediate: false });
-              } catch (e) {
-                window.__multiAiHydrationState = { done: true, iterations: 0, turns: 0 };
-                return JSON.stringify({ started: false, immediate: true });
-              }
-            })();
-        """.trimIndent()
-    }
+    /**
+     * r320: install the intersection hook, then run the history sweep.
+     *
+     * Until this round this builder carried its own 423-line copy of the sweep and had no caller anywhere in
+     * `app/src/main`. The copy had drifted twice over, and neither fault could surface because nothing ran it:
+     *
+     * - it emitted the literal text `$INTERSECTION_HOOK_SCRIPT` into the JavaScript instead of the hook
+     *   itself. That is a valid JavaScript identifier, so the script parsed and then threw a
+     *   ReferenceError on the first line of the `try`; the `catch` swallowed it and the script reported
+     *   `{started:false}` - a caller would have read that as "nothing to hydrate";
+     * - its time budget read `safeMaxMs` before the `var` that assigns it, so the ceiling compared against
+     *   `undefined` and never applied, and the one branch that did assign it hardcoded 10 s.
+     *
+     * It is now the entry point a caller uses, and the sweep is [buildScrollUpHydrationScript]: one loop, one
+     * set of selectors from [HydrationSelectors], one place to fix. The hook install and the state reset stay
+     * here because they are what this entry adds to the sweep.
+     */
+    fun buildHydrationAndExtractionScript(maxDurationMs: Long = HydrationBudget.BASE_MS): String =
+        "(function() {\n" +
+            "  try {\n" +
+            "    if (!window.__multiAiIntersectionHookInstalled) {\n" +
+            INTERSECTION_HOOK_SCRIPT + "\n" +
+            "    }\n" +
+            "    if (window.__multiAiHydrationState) {\n" +
+            "      if (window.__multiAiHydrationState.timer) { clearTimeout(window.__multiAiHydrationState.timer); }\n" +
+            "      if (window.__multiAiHydrationState.observer) {\n" +
+            "        try { window.__multiAiHydrationState.observer.disconnect(); } catch (_) {}\n" +
+            "      }\n" +
+            "    }\n" +
+            "    window.__multiAiHydratedTurnSnapshots = null;\n" +
+            "    return " + buildScrollUpHydrationScript(maxDurationMs).trimStart() + "\n" +
+            "  } catch (e) {\n" +
+            "    window.__multiAiHydrationState = { done: true, iterations: 0, turns: 0 };\n" +
+            "    return JSON.stringify({ started: false, immediate: true });\n" +
+            "  }\n" +
+            "})();"
 
     fun buildHydrationStatusScript(): String {
         return """
@@ -3140,7 +3058,10 @@ object TranscriptExtractor {
                 virtualizedSweepComplete: Boolean(s && s.virtualizedSweepComplete),
                 completionReason: s ? (s.completionReason || '') : 'missing_state',
                 capturedTurnCount: s ? (s.capturedTurnCount || 0) : 0,
-                iterations: s ? (s.iteration || 0) : 0
+                iterations: s ? (s.iteration || 0) : 0,
+                // r361: how long the sweep actually ran, so a file that stopped on its clock can say the
+                // number of seconds instead of the word "time".
+                elapsedMs: (s && s.startedAt) ? Math.max(0, Date.now() - s.startedAt) : 0
               });
             })();
         """.trimIndent()
@@ -3173,18 +3094,45 @@ object TranscriptExtractor {
      * each turn it has not seen before with the same renderer the extraction script uses
      * (`window.__multiAiRenderTurnNode`), and hands it straight to the bridge so it reaches the
      * file immediately. The page is never scrolled and never has to hold the transcript.
+     *
+     * r364: it never ends by itself. There is no top to reach and no clock to run out: the capture keeps watching
+     * while the person scrolls, and stops when they press save (which writes the turns detected at that moment) or
+     * X. The only thing it still reports about the page is whether it was loading, so the save sentence can say so.
      */
     fun buildManualCaptureScript(
         profile: ScraperProfile,
         sessionId: String,
-        maxTurns: Int = 20_000
+        maxTurns: Int = 20_000,
+        /**
+         * r278 (the gap r277 named): the scroll path read only the profile's selectors, so a provider whose
+         * page had taught us a healed selector was read by the scan and missed entirely here. The healed
+         * selector is a candidate in this path too, ahead of the profile's, exactly as in the scan.
+         */
+        healedSelector: String? = null,
+        /**
+         * r310: the capture selectors this page is watched with. Row 1 of the comparison map: these were
+         * string literals in the script below, so a provider redesign meant editing this file. The profile's
+         * own rows ([ScraperProfile.captureVersions]) are resolved against the page first, and this value is
+         * what a page that matches none of them gets.
+         */
+        capture: CaptureSelectors = CaptureSelectors.SHIPPED
     ): String {
+        val loadingWindowMs = ManualCaptureTop.LOADING_WINDOW_MS
         val configJson = JSONObject().apply {
             put("providerId", profile.providerId)
             put("messageTurnSelector", profile.messageTurnSelector)
             put("userMessageSelector", profile.userMessageSelector)
             put("assistantMessageSelector", profile.assistantMessageSelector)
             versionsJson(profile)?.let { put("versions", it) }
+            // r310: the capture generations, newest first, and the baseline to fall back to.
+            put("capture", capture.toJson())
+            if (profile.captureVersions.isNotEmpty()) {
+                put(
+                    "captureVersions",
+                    JSONArray(CaptureSelectors.newestFirst(profile.captureVersions).map { it.toJson() })
+                )
+            }
+            healedSelector?.takeIf { it.isNotBlank() }?.let { put("healedSelector", it) }
         }.toString()
         val escapedSession = sessionId.replace("\\", "\\\\").replace("\"", "\\\"")
         return """
@@ -3218,16 +3166,32 @@ object TranscriptExtractor {
                     break;
                   }
                 }
-                var TURN_SELECTOR = '[data-turn-key], [data-turn-id-container], article[data-testid^="conversation-turn-"]';
+                // r310: which generation this page is captured with. The newest row whose turn selector
+                // matches the page wins; a page that matches none keeps the baseline. Same rule as the
+                // extraction resolver above, and the same order, so both paths agree about the page.
+                var CAPTURE = cfg.capture;
+                if (cfg.captureVersions && cfg.captureVersions.length) {
+                  for (var ci = 0; ci < cfg.captureVersions.length; ci++) {
+                    var cv = cfg.captureVersions[ci];
+                    var cHit = false;
+                    try { cHit = !!cv.turnSelector && !!document.querySelector(cv.turnSelector); } catch (_) {}
+                    if (!cHit) continue;
+                    CAPTURE = cv;
+                    break;
+                  }
+                }
+                var TURN_SELECTOR = CAPTURE.turnSelector;
+                var SCROLL_ROOT_SELECTOR = CAPTURE.scrollRootSelector;
                 var LIMIT = $maxTurns;
                 var state = {
                   sessionId: SESSION,
                   count: 0,
                   stopped: false,
                   limitReached: false,
-                  reachedTop: false,
-                  atTop: false,
-                  atTopSince: 0,
+                  // r364: the one page fact the save sentence needs. Nothing here ends the capture.
+                  lastMutationAt: Date.now(),
+                  pageLoading: false,
+                  limit: LIMIT,
                   lastError: '',
                   seq: 0,
                   keys: {},
@@ -3248,7 +3212,7 @@ object TranscriptExtractor {
                     if ((cur.scrollHeight || 0) > (cur.clientHeight || 0) + 20) candidates.push(cur);
                     cur = cur.parentElement;
                   }
-                  var explicit = document.querySelectorAll('[data-app-action-timeline-scroll], [data-scroll-root], main, [class*="overflow-y-auto"], [class*="overflow-auto"]');
+                  var explicit = document.querySelectorAll(SCROLL_ROOT_SELECTOR);
                   for (var i = 0; i < explicit.length; i++) candidates.push(explicit[i]);
                   var best = document.scrollingElement || document.documentElement || document.body;
                   var bestRange = best ? ((best.scrollHeight || 0) - (best.clientHeight || 0)) : 0;
@@ -3277,6 +3241,28 @@ object TranscriptExtractor {
                   if (top < 0) return top + maxTop();
                   return top;
                 }
+                // r361: whether the page is still fetching or rendering. Both functions are the rule in
+                // [ManualCaptureTop], and its numbers are interpolated here so the script cannot hold a second
+                // copy of them.
+                function pageIsLoading(spinner, msSinceMutation) {
+                  return spinner || msSinceMutation < $loadingWindowMs;
+                }
+                function hasVisibleSpinner() {
+                  try {
+                    var nodes = document.querySelectorAll(
+                      '[role="progressbar"], [aria-busy="true"], .animate-spin, .loading, .spinner, ' +
+                      '[data-testid*="loading"], [class*="loading-indicator"]'
+                    );
+                    var viewport = window.innerHeight || 800;
+                    for (var i = 0; i < nodes.length; i++) {
+                      var el = nodes[i];
+                      if (!el || !el.getBoundingClientRect) continue;
+                      var rect = el.getBoundingClientRect();
+                      if (rect.width > 4 && rect.height > 4 && rect.top < viewport && rect.bottom > 0) return true;
+                    }
+                  } catch (_) {}
+                  return false;
+                }
                 function textHash(node) {
                   try {
                     var text = (node.innerText || node.textContent || '').replace(/\s+/g, ' ').trim();
@@ -3296,6 +3282,10 @@ object TranscriptExtractor {
                       for (var i = 0; i < list.length; i++) out.push(list[i]);
                     } catch (_) {}
                   }
+                  // r278: the healed selector first, then the profile's own, then the generic fallback -
+                  // the same order the whole-page scan resolves, so the two paths cannot disagree about
+                  // which nodes are turns.
+                  addAll(cfg.healedSelector);
                   addAll(cfg.userMessageSelector);
                   addAll(cfg.assistantMessageSelector);
                   if (out.length === 0) addAll(cfg.messageTurnSelector);
@@ -3361,13 +3351,9 @@ object TranscriptExtractor {
                       }
                     }
                   }
-                  state.atTop = distanceFromTop() <= 2;
-                  if (state.atTop) {
-                    if (!state.atTopSince) state.atTopSince = Date.now();
-                    else if (Date.now() - state.atTopSince > 700) state.reachedTop = true;
-                  } else {
-                    state.atTopSince = 0;
-                  }
+                  // r364: no top, no settle window, no ending. The capture watches until the person stops it; the
+                  // only thing recorded here is whether the page is loading, for the sentence the save writes.
+                  state.pageLoading = pageIsLoading(hasVisibleSpinner(), Date.now() - state.lastMutationAt);
                 }
                 var pending = null;
                 function schedule() {
@@ -3386,7 +3372,12 @@ object TranscriptExtractor {
                 }
                 try { window.addEventListener('scroll', state.onScroll, { passive: true }); } catch (_) {}
                 if (typeof MutationObserver !== 'undefined') {
-                  state.observer = new MutationObserver(function() { schedule(); });
+                  state.observer = new MutationObserver(function() {
+                    // r361: a mutation is the page's own report that it is still working, so it is stamped
+                    // here and the top decision reads the age of the stamp.
+                    state.lastMutationAt = Date.now();
+                    schedule();
+                  });
                   try { state.observer.observe(scroller || document.body, { childList: true, subtree: true }); } catch (_) {}
                 }
                 state.interval = setInterval(capture, 1200);
@@ -3413,9 +3404,11 @@ object TranscriptExtractor {
           return JSON.stringify({
             active: !s.stopped,
             captured: s.count || 0,
-            atTop: Boolean(s.atTop),
-            reachedTop: Boolean(s.reachedTop),
             limitReached: Boolean(s.limitReached),
+            // r364: whether the page was still loading when the capture last looked, and the ceiling this capture
+            // stops at, so the save sentence can name both numbers instead of "its turn ceiling".
+            pageLoading: Boolean(s.pageLoading),
+            limit: s.limit || 0,
             lastError: s.lastError || '',
             renderer: typeof window.__multiAiRenderTurnNode === 'function'
           });
@@ -3458,7 +3451,8 @@ object TranscriptExtractor {
           return JSON.stringify({
             stopped: true,
             captured: s.count || 0,
-            reachedTop: Boolean(s.reachedTop),
+            pageLoading: Boolean(s.pageLoading),
+            limit: s.limit || 0,
             limitReached: Boolean(s.limitReached)
           });
         })();
@@ -3485,7 +3479,14 @@ object TranscriptExtractor {
         }
     }
 
-    fun buildExtractionScript(profile: ScraperProfile): String {
+    fun buildExtractionScript(profile: ScraperProfile, healedSelector: String? = null): String {
+        // r363: the provider markers this script used to carry as literals. The row is resolved here, once, and
+        // every marker below is interpolated from it - so a marker lives in ExtractionSelectors and nowhere else.
+        val sel = ExtractionSelectors.forProvider(profile.providerId)
+        // Interpolated into JavaScript, so it has to be a JavaScript string literal and not a bare value: a
+        // selector contains quotes of both kinds and a bare one would end the string it is pasted into.
+        fun jsq(value: String): String = JSONObject.quote(value)
+        val turnTestIdPrefix = sel.turnTestIdPrefix
         val configJson = JSONObject().apply {
             put("providerId", profile.providerId)
             put("messageTurnSelector", profile.messageTurnSelector)
@@ -3493,7 +3494,16 @@ object TranscriptExtractor {
             put("assistantMessageSelector", profile.assistantMessageSelector)
             put("codeBlockSelector", profile.codeBlockSelector)
             put("stripSelectors", JSONArray(profile.stripSelectors))
+            // r264: the provider's page-furniture selectors, read only by the structural fallback
+            // (Priority 3). A profile without a list ships nothing, which is what keeps every
+            // provider whose source has no exclusion list on exactly the behaviour it had before.
+            if (profile.exclusionSelectors.isNotEmpty()) {
+                put("excludedAncestors", profile.exclusionSelectors.joinToString(", "))
+            }
             versionsJson(profile)?.let { put("versions", it) }
+            // r277: the selector learned from this provider's page the last time the structural fallback had to
+            // read it. Tried first, and used only when it still matches; the profile selectors stay below it.
+            healedSelector?.takeIf { it.isNotBlank() }?.let { put("healedSelector", it) }
         }.toString()
 
         return """
@@ -3523,6 +3533,28 @@ object TranscriptExtractor {
                   }
                 }
 
+                // r264: structural discovery by exclusion. cfg.excludedAncestors names the page
+                // furniture that is never a message (action bars, thought panels, toolbars, menus,
+                // source lists); the lists are per-provider data in scraper_profiles.json. They are
+                // consulted by the structural fallback only, and only once the profile's own
+                // selectors have produced nothing, so a positive match is never overridden.
+                var exclusionSelector = cfg.excludedAncestors || '';
+                var useExclusionFilter = false;
+                function exclusionsUsable() {
+                  if (!exclusionSelector) return false;
+                  var probe = document.querySelector('main') || document.body;
+                  if (!probe || !probe.closest) return false;
+                  try {
+                    // A page whose whole conversation sits inside an excluded region is not what
+                    // the list describes; applying it there would delete the transcript.
+                    return !probe.closest(exclusionSelector);
+                  } catch (_) { return false; }
+                }
+                function isExcludedNode(el) {
+                  if (!useExclusionFilter || !el || !el.closest) return false;
+                  try { return !!el.closest(exclusionSelector); } catch (_) { return false; }
+                }
+
                 // The manual-scroll path renders one turn at a time with exactly this code.
                 // Asking for the renderer installs it and skips the whole-page scan below.
                 if (window.__multiAiRendererOnly === true) {
@@ -3534,7 +3566,7 @@ object TranscriptExtractor {
                       var isChatGptTurn = cfg.providerId === 'chatgpt';
                       var roots = resolveContentRootsForTurn(node, role, isChatGptTurn);
                       if (!roots || roots.length === 0) roots = [node];
-                      var segs = extractSegments(roots);
+                      var segs = reasoningSegmentsFor(node, roots).concat(extractSegments(roots));
                       if (!segs || segs.length === 0) return null;
                       return { role: role, segments: segs };
                     } catch (e) {
@@ -3569,6 +3601,112 @@ object TranscriptExtractor {
                   }
                   // Gemini fallback: if incremental state exists but messages array is empty, harvest DOM directly
                   else if (window.location.hostname.includes('gemini.google.com')) {
+                    /**
+                     * r296: a real table element becomes pipe lines, the one shape the classifier reads as a
+                     * table (TranscriptExtractor.TABLE_SEPARATOR_REGEX). This path has no rich walker - it
+                     * flattens a node to text - so before this round a table here arrived as its cells run
+                     * together, and the classifier was right to call that text.
+                     *
+                     * Decisions, each deliberate:
+                     * - a header row is the first row only when it actually holds a `th`; otherwise an empty
+                     *   header row is emitted, because promoting a data row to a header would be a wrong table;
+                     * - a cell holding a pipe is escaped as `\|`;
+                     * - a cell spanning columns or rows returns '' - a pipe grid cannot place it without
+                     *   inventing cells, so that table stays text;
+                     * - newlines and runs of spaces inside a cell collapse to one space, because a newline in a
+                     *   cell breaks the row.
+                     */
+                    function serializeTableToPipes(tableEl) {
+                      if (!tableEl || !tableEl.querySelectorAll) return '';
+                      var rows = Array.prototype.slice.call(tableEl.querySelectorAll('tr')).filter(function(row) {
+                        if (typeof row.closest !== 'function') return true;
+                        return row.closest('table') === tableEl;
+                      });
+                      if (!rows.length) return '';
+                      var cellsByRow = [];
+                      var firstRowHasHeader = false;
+                      for (var r = 0; r < rows.length; r++) {
+                        var rowEl = rows[r];
+                        var cells = Array.prototype.slice.call(rowEl.querySelectorAll('th, td')).filter(function(cell) {
+                          if (typeof cell.closest !== 'function') return true;
+                          return cell.closest('tr') === rowEl;
+                        });
+                        if (!cells.length) continue;
+                        for (var c = 0; c < cells.length; c++) {
+                          var cell = cells[c];
+                          var colspan = cell.getAttribute ? (parseInt(cell.getAttribute('colspan'), 10) || 1) : 1;
+                          var rowspan = cell.getAttribute ? (parseInt(cell.getAttribute('rowspan'), 10) || 1) : 1;
+                          if (colspan > 1 || rowspan > 1) return '';
+                        }
+                        if (!cellsByRow.length) {
+                          for (var h = 0; h < cells.length; h++) {
+                            if ((cells[h].tagName || '').toLowerCase() === 'th') firstRowHasHeader = true;
+                          }
+                        }
+                        cellsByRow.push(cells);
+                      }
+                      if (!cellsByRow.length) return '';
+                      var width = 0;
+                      for (var w = 0; w < cellsByRow.length; w++) {
+                        if (cellsByRow[w].length > width) width = cellsByRow[w].length;
+                      }
+                      if (width === 0) return '';
+                      function cellText(cell) {
+                        var raw = (cell.textContent || '').replace(/\s+/g, ' ').trim();
+                        return raw.replace(/\|/g, '\\|');
+                      }
+                      function rowLine(cells, from) {
+                        var parts = [];
+                        for (var i = 0; i < width; i++) {
+                          var cell = from + i < cells.length ? cells[from + i] : null;
+                          parts.push(cell ? cellText(cell) : '');
+                        }
+                        return '| ' + parts.join(' | ') + ' |';
+                      }
+                      var lines = [];
+                      var bodyStart = 0;
+                      if (firstRowHasHeader) {
+                        lines.push(rowLine(cellsByRow[0], 0));
+                        bodyStart = 1;
+                      } else {
+                        var emptyParts = [];
+                        for (var e = 0; e < width; e++) emptyParts.push('');
+                        lines.push('| ' + emptyParts.join(' | ') + ' |');
+                      }
+                      var seps = [];
+                      for (var s = 0; s < width; s++) seps.push('---');
+                      lines.push('| ' + seps.join(' | ') + ' |');
+                      for (var b = bodyStart; b < cellsByRow.length; b++) {
+                        lines.push(rowLine(cellsByRow[b], 0));
+                      }
+                      return lines.join('\n');
+                    }
+
+                    /**
+                     * r296: the flattened text of a node, with every table in it written as pipe lines in
+                     * place. No table in the subtree means this is exactly getShadowText. A table that
+                     * cannot be placed in a grid (merged cells) stays as its own text, so nothing is lost.
+                     */
+                    function flattenWithTables(el) {
+                      if (!el) return '';
+                      var tables = el.querySelectorAll ? Array.prototype.slice.call(el.querySelectorAll('table')) : [];
+                      if (!tables.length) return getShadowText(el);
+                      var clone = null;
+                      try { clone = el.cloneNode(true); } catch (_) { clone = null; }
+                      if (!clone || !clone.querySelectorAll) return getShadowText(el);
+                      var clonedTables = Array.prototype.slice.call(clone.querySelectorAll('table'));
+                      for (var i = 0; i < clonedTables.length; i++) {
+                        var pipe = serializeTableToPipes(clonedTables[i]);
+                        var holder = document.createElement('div');
+                        holder.textContent = pipe ? ('\n\n' + pipe + '\n\n') : (clonedTables[i].textContent || '');
+                        if (clonedTables[i].parentNode) {
+                          clonedTables[i].parentNode.replaceChild(holder, clonedTables[i]);
+                        }
+                      }
+                      var flat = (clone.textContent || '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+                      return flat || getShadowText(el);
+                    }
+
                     function getShadowText(el) {
                       if (!el) return '';
                       var txt = '';
@@ -3593,14 +3731,14 @@ object TranscriptExtractor {
                         return results;
                       } catch (e) { return []; }
                     }
-                    var userNodes = querySafeLocal(document, 'user-query, .user-query-container, [data-test-id="user-query"], .query-text');
-                    var assistantNodes = querySafeLocal(document, 'model-response, .model-response-text, message-content, .markdown, [data-test-id="model-response"]');
+                    var userNodes = querySafeLocal(document, ${jsq(sel.geminiUserRoots)});
+                    var assistantNodes = querySafeLocal(document, ${jsq(sel.geminiAssistantRoots)});
                     
                     var harvestedMessages = [];
                     var maxNodes = Math.max(userNodes.length, assistantNodes.length);
                     for (var i = 0; i < maxNodes; i++) {
                       if (userNodes[i]) {
-                        var userText = getShadowText(userNodes[i]);
+                        var userText = flattenWithTables(userNodes[i]);
                         if (userText && userText.length > 5) {
                           harvestedMessages.push({
                             role: 'user',
@@ -3609,7 +3747,7 @@ object TranscriptExtractor {
                         }
                       }
                       if (assistantNodes[i]) {
-                        var assistantText = getShadowText(assistantNodes[i]);
+                        var assistantText = flattenWithTables(assistantNodes[i]);
                         if (assistantText && assistantText.length > 5) {
                           harvestedMessages.push({
                             role: 'assistant',
@@ -3695,7 +3833,7 @@ object TranscriptExtractor {
                     for (var bc = 0; bc < badgeContainers.length; bc++) {
                       var badgeContainer = badgeContainers[bc];
                       if (!badgeContainer || !badgeContainer.querySelector) continue;
-                      var badge = badgeContainer.querySelector('.md-code-block-infostring, .code-block-decoration > span, .code-header-actions span');
+                      var badge = badgeContainer.querySelector(${jsq(sel.codeBadge)});
                       var badgeTxt = badge && (badge.textContent || '').trim().toLowerCase();
                       if (badgeTxt && /^[a-z0-9_+#.-]{1,24}$/.test(badgeTxt) && badgeTxt !== 'copy') {
                         return badgeTxt;
@@ -3797,6 +3935,40 @@ object TranscriptExtractor {
                   return s1 + sep + s2;
                 }
 
+                // r390: a turn's reasoning, as its own part.
+                //
+                // The reason this exists: the reasoning selectors are used to keep the answer's text clean, so the
+                // reasoning was excluded from the capture entirely - the transcript lost what the model thought and
+                // said nothing about losing it. Now the panel is read as a `reasoning` segment and the file counts
+                // the part. A panel that sits INSIDE one of the content roots is skipped: its text is already in the
+                // body, and reading it twice would be a worse failure than not labelling it.
+                function reasoningSegmentsFor(turnNode, roots) {
+                  var out = [];
+                  if (!turnNode || !turnNode.querySelectorAll) return out;
+                  var panels;
+                  try { panels = turnNode.querySelectorAll(${jsq(sel.reasoningPanels)}); } catch (_) { return out; }
+                  for (var i = 0; i < panels.length; i++) {
+                    var panel = panels[i];
+                    var insideRoot = false;
+                    for (var r = 0; r < (roots || []).length; r++) {
+                      try {
+                        if (roots[r] && roots[r] !== panel && roots[r].contains && roots[r].contains(panel)) {
+                          insideRoot = true;
+                          break;
+                        }
+                      } catch (_) {}
+                    }
+                    if (insideRoot) continue;
+                    var text = '';
+                    try { text = htmlToMarkdown(panel); } catch (_) {
+                      try { text = panel.textContent || ''; } catch (_) { text = ''; }
+                    }
+                    text = String(text || '').trim();
+                    if (text) out.push({ type: 'reasoning', language: '', content: text });
+                  }
+                  return out;
+                }
+
                 function extractSegments(rootEls) {
                   var nodesList = Array.isArray(rootEls) ? rootEls : [rootEls];
                   var segments = [];
@@ -3893,7 +4065,7 @@ object TranscriptExtractor {
                     '[hidden]',
                     '[inert]',
                     "[aria-hidden='true']",
-                    "[data-testid='copy-turn-action-button']",
+                    ${jsq(sel.assistantAction)},
                     "[data-testid='copy-code-button']",
                     '.code-header-actions',
                     "[role='contentinfo']",
@@ -4282,7 +4454,7 @@ object TranscriptExtractor {
                   var raw = ((el && el.textContent) || '').replace(/\s+/g, ' ').trim();
                   if (!raw) return true;
                   if (/^[#\s]+$/.test(raw)) return true;
-                  if (el.querySelector && el.querySelector('pre, article, section, ul, ol, table, .markdown, .prose, .user-message-bubble-color, .bg-user-message, .whitespace-pre-wrap')) {
+                  if (el.querySelector && el.querySelector(${jsq("pre, article, section, ul, ol, table, " + sel.contentSignals)})) {
                     return false;
                   }
                   if (!hasExplicitRole && querySafe(el, 'p, div').length >= 2) {
@@ -4314,21 +4486,21 @@ object TranscriptExtractor {
 
                 function inferTurnRole(el, index) {
                   var explicit = (el.getAttribute && (
-                    el.getAttribute('data-message-author-role') ||
-                    el.getAttribute('data-turn') ||
-                    el.getAttribute('data-author') ||
-                    el.getAttribute('data-role')
+                    el.getAttribute(${jsq(sel.roleAttributes[0])}) ||
+                    el.getAttribute(${jsq(sel.roleAttributes[1])}) ||
+                    el.getAttribute(${jsq(sel.roleAttributes[2])}) ||
+                    el.getAttribute(${jsq(sel.roleAttributes[3])})
                   )) || '';
                   var explicitLower = explicit.trim().toLowerCase();
                   if (explicitLower === 'user' || explicitLower === 'human') return 'user';
                   if (explicitLower === 'assistant' || explicitLower === 'model') return 'assistant';
 
-                  var innerRoleEl = el.querySelector && el.querySelector('[data-message-author-role], [data-turn], [data-author]');
+                  var innerRoleEl = el.querySelector && el.querySelector(${jsq(sel.roleAttributeSelector)});
                   if (innerRoleEl) {
                     var innerExplicit = (
-                      innerRoleEl.getAttribute('data-message-author-role') ||
-                      innerRoleEl.getAttribute('data-turn') ||
-                      innerRoleEl.getAttribute('data-author') ||
+                      innerRoleEl.getAttribute(${jsq(sel.roleAttributes[0])}) ||
+                      innerRoleEl.getAttribute(${jsq(sel.roleAttributes[1])}) ||
+                      innerRoleEl.getAttribute(${jsq(sel.roleAttributes[2])}) ||
                       ''
                     ).trim().toLowerCase();
                     if (innerExplicit === 'user' || innerExplicit === 'human') return 'user';
@@ -4336,12 +4508,12 @@ object TranscriptExtractor {
                   }
 
                   var hasUserBubble = !!(
-                    matchesAny(el, '.user-message-bubble-color, .bg-user-message, [class*="user-message"]') ||
-                    (el.querySelector && el.querySelector('.user-message-bubble-color, .bg-user-message, [class*="user-message"]'))
+                    matchesAny(el, ${jsq(sel.userBubbles)}) ||
+                    (el.querySelector && el.querySelector(${jsq(sel.userBubbles)}))
                   );
                   var hasAssistantContent = !!(
-                    matchesAny(el, ".markdown, .prose, [data-testid='copy-turn-action-button']") ||
-                    (el.querySelector && el.querySelector(".markdown, .prose, [data-testid='copy-turn-action-button']"))
+                    matchesAny(el, ${jsq(sel.assistantMarkers)}) ||
+                    (el.querySelector && el.querySelector(${jsq(sel.assistantMarkers)}))
                   );
                   if (hasUserBubble && !hasAssistantContent) return 'user';
                   if (hasAssistantContent && !hasUserBubble) return 'assistant';
@@ -4350,12 +4522,10 @@ object TranscriptExtractor {
                   if (matchesAny(el, cfg.assistantMessageSelector)) return 'assistant';
 
                   var testId = (el.getAttribute && el.getAttribute('data-testid')) || '';
-                  var turnMatch = testId.match(/^conversation-turn-(\d+)$/);
-                  if (turnMatch) {
-                    var turnNum = parseInt(turnMatch[1], 10);
-                    return (turnNum % 2 === 1) ? 'user' : 'assistant';
-                  }
 
+                  // r391: the page's own names for the turn - its class names, its test id, its aria-label. This is
+                  // markup the provider wrote to describe the turn, not a guess about where the turn sits, which is
+                  // why it stays when the two positional rules below came out.
                   var attrText = [
                     explicit,
                     testId,
@@ -4364,7 +4534,16 @@ object TranscriptExtractor {
                   ].join(' ').toLowerCase();
                   if (/\buser\b|human|prompt|question|fbb737a4/.test(attrText)) return 'user';
                   if (/assistant|model|claude|gpt|gemini|deepseek|ds-markdown|bot|response/.test(attrText)) return 'assistant';
-                  return index % 2 === 0 ? 'user' : 'assistant';
+
+                  // r391: nothing on this element says what it is. The old body ended with
+                  // `return index % 2 === 0 ? 'user' : 'assistant'`, which is a guess about position, and a guess
+                  // written into the file is worse than a turn left out: the reader cannot tell the two apart. An
+                  // empty string means "no role", and every caller drops and counts it.
+                  //
+                  // Two positional rules came out in this round: this one, and the `conversation-turn-N` parity
+                  // above it. A turn's number is its position, and where the page says nothing else, position is
+                  // not evidence.
+                  return '';
                 }
 
                 function filterOutermostNodes(nodes) {
@@ -4375,28 +4554,13 @@ object TranscriptExtractor {
                   });
                 }
 
-                var INDIVIDUAL_TURN_SELECTOR = [
-                  'article[data-testid^="conversation-turn-"]',
-                  '[data-turn-key]',
-                  '[data-message-author-role]',
-                  '[data-testid="user-message"]',
-                  '.font-claude-message',
-                  '.font-claude-response',
-                  'user-query',
-                  'model-response',
-                  '[data-test-id="user-query"]',
-                  '[data-test-id="model-response"]',
-                  '.fbb737a4',
-                  '.ds-markdown',
-                  '.ds-message--user',
-                  '.ds-message--assistant',
-                  '[data-message]',
-                  '[role="article"]'
-                ].join(', ');
+                // r363: the turn candidates, from ExtractionSelectors.SHIPPED. The order is the table's order and
+                // it is the order that used to be here.
+                var INDIVIDUAL_TURN_SELECTOR = ${jsq(sel.individualTurnSelectors.joinToString(", "))};
 
                 function hasMultipleDescendantTurns(el) {
                   if (!el || !el.querySelectorAll) return false;
-                  if (matchesAny(el, 'article[data-testid^="conversation-turn-"], [data-turn-key], user-query, model-response')) {
+                  if (matchesAny(el, ${jsq(sel.structuralTurnMarkers)})) {
                     return false;
                   }
                   var nested = querySafe(el, INDIVIDUAL_TURN_SELECTOR).filter(function(node) {
@@ -4418,12 +4582,12 @@ object TranscriptExtractor {
                   if (role === 'user') {
                     var userWrap = querySafe(el, '.whitespace-pre-wrap');
                     if (userWrap.length > 0) return filterOutermostNodes(userWrap);
-                    var userBubble = querySafe(el, '.user-message-bubble-color, .bg-user-message, [class*="user-message"]');
+                    var userBubble = querySafe(el, ${jsq(sel.userBubbles)});
                     if (userBubble.length > 0) return filterOutermostNodes(userBubble);
                     return [el];
                   }
-                  var mdRoots = querySafe(el, '.markdown, .prose').filter(function(node) {
-                    if (node.closest && node.closest('.ds-think-content, .ds-thinking, model-thoughts')) return false;
+                  var mdRoots = querySafe(el, ${jsq(sel.assistantContent)}).filter(function(node) {
+                    if (node.closest && node.closest(${jsq(sel.reasoningPanels)})) return false;
                     return !isBoilerplateText(node, false);
                   });
                   if (mdRoots.length > 0) return filterOutermostNodes(mdRoots);
@@ -4432,11 +4596,51 @@ object TranscriptExtractor {
 
                 var seen = [];
                 var items = [];
+                // r391: turns the page showed but never said whose they were. Dropped, counted, and reported.
+                var unclassifiedTurns = 0;
                 var usedHeuristicFallback = false;
 
-                function pushUnique(el, role, hasExplicitRole, contentRoots) {
-                  if (!el || isRootContainer(el) || !isElementVisible(el) || isChromeNode(el)) return;
-                  if (el.closest && el.closest('.ds-think-content, .ds-thinking, model-thoughts')) return;
+                                // r277: the selector the page itself proposes for the turns the structural fallback found: the
+                // first turn anchor as a tag plus one of its classes that still matches at least two nodes, so it
+                // is specific enough to describe a turn and loose enough to survive a re-render.
+                function proposeTurnSelector(itemList) {
+                  try {
+                    if (!itemList || !itemList.length) return null;
+                    var el = itemList[0].sortAnchor || (itemList[0].els && itemList[0].els[0]) || null;
+                    if (!el || !el.tagName) return null;
+                    var tag = String(el.tagName).toLowerCase();
+                    if (tag === 'html' || tag === 'body' || tag === 'main') return null;
+                    var cls = '';
+                    try {
+                      cls = (typeof el.className === 'string')
+                        ? el.className
+                        : (el.getAttribute ? (el.getAttribute('class') || '') : '');
+                    } catch (_) { cls = ''; }
+                    var parts = String(cls).split(/\s+/);
+                    for (var i = 0; i < parts.length; i++) {
+                      var part = parts[i];
+                      if (!part || part.length > 40) continue;
+                      var candidate = tag + '.' + part;
+                      try {
+                        if (document.querySelectorAll(candidate).length >= 2) return candidate;
+                      } catch (_) {}
+                    }
+                    var role = el.getAttribute ? el.getAttribute(${jsq(sel.roleAttributes[0])}) : null;
+                    if (role) return '[' + ${jsq(sel.roleAttributes[0])} + '="' + role + '"]';
+                    return null;
+                  } catch (_) { return null; }
+                }
+
+// r391: one way into `items`, so a turn with no established role cannot slip in through a path that forgot to
+                // check. The old code pushed it with a positional guess; now it is dropped and counted, and the count
+                // reaches the file's header and the save notice.
+                function pushTurn(els, anchor, role) {
+                  if (!role) { unclassifiedTurns++; return; }
+                  items.push({ els: els, sortAnchor: anchor, role: role });
+                }
+
+function pushUnique(el, role, hasExplicitRole, contentRoots) {                  if (!el || isRootContainer(el) || !isElementVisible(el) || isChromeNode(el)) return;
+                  if (el.closest && el.closest(${jsq(sel.reasoningPanels)})) return;
                   if (hasMultipleDescendantTurns(el)) return;
                   if (isBoilerplateText(el, !!hasExplicitRole)) return;
                   if (seen.indexOf(el) !== -1) return;
@@ -4444,25 +4648,45 @@ object TranscriptExtractor {
                     if (seen[i].contains(el) || el.contains(seen[i])) return;
                   }
                   seen.push(el);
-                  items.push({ els: (contentRoots && contentRoots.length > 0) ? contentRoots : [el], sortAnchor: el, role: role });
+                  pushTurn((contentRoots && contentRoots.length > 0) ? contentRoots : [el], el, role);
                 }
 
                 // Prefer virtualized turn snapshots captured during hydration if React unmounted offscreen turns
-                var liveMountedCount = querySafe(document, 'article[data-testid^="conversation-turn-"], [data-turn-key], [data-message-author-role]').length;
+                var liveMountedCount = querySafe(document, ${jsq(sel.liveTurnSelector)}).length;
                 if (capturedSnapshots && capturedSnapshots.length > liveMountedCount) {
                   capturedSnapshots.forEach(function(snapEl) {
                     if (!snapEl || isRootContainer(snapEl) || hasMultipleDescendantTurns(snapEl)) return;
                     if (isBoilerplateText(snapEl, true)) return;
                     var resolvedRole = inferTurnRole(snapEl, items.length);
                     var contentRoots = resolveContentRootsForTurn(snapEl, resolvedRole, true);
-                    items.push({ els: contentRoots, sortAnchor: snapEl, role: resolvedRole });
+                    pushTurn(contentRoots, snapEl, resolvedRole);
                   });
+                }
+
+                // r277: Priority 0, the healed selector. A candidate like every other: it only wins when it
+                // matches at least two turns, and when it does not, everything below runs exactly as before.
+                if (items.length === 0 && cfg.healedSelector) {
+                  var healedNodes = [];
+                  try {
+                    healedNodes = filterIndividualTurnNodes(querySafe(cfg.healedSelector)).filter(function(el) {
+                      return !isRootContainer(el) && isElementVisible(el);
+                    });
+                  } catch (_) { healedNodes = []; }
+                  if (healedNodes.length >= 2) {
+                    healedNodes.forEach(function(el) {
+                      pushUnique(el, inferTurnRole(el, items.length), false);
+                    });
+                    if (items.length > 0) {
+                      cfg.matchedTier = 'healed';
+                      cfg.matchedHealedSelector = cfg.healedSelector;
+                    }
+                  }
                 }
 
                 // Priority 1A: Exact individual ChatGPT turn bubbles (never match multi-turn wrappers)
                 if (items.length === 0) {
                   var chatGptArticles = filterIndividualTurnNodes(
-                    querySafe(document, 'article[data-testid^="conversation-turn-"], [data-turn-key]')
+                    querySafe(document, ${jsq(sel.chatGptTurnSelector)})
                   );
                   if (chatGptArticles.length > 0) {
                     chatGptArticles.forEach(function(el) {
@@ -4472,7 +4696,7 @@ object TranscriptExtractor {
                     });
                   } else {
                     var roleNodes = filterIndividualTurnNodes(
-                      querySafe(document, '[data-message-author-role]')
+                      querySafe(document, '[' + ${jsq(sel.roleAttributes[0])} + ']')
                     );
                     roleNodes.forEach(function(el) {
                       var resolvedRole = inferTurnRole(el, items.length);
@@ -4505,24 +4729,32 @@ object TranscriptExtractor {
                 // Priority 3: Smart Grouped Semantic Fallback over <main> (never treat <main> as one bubble)
                 if (items.length === 0) {
                   usedHeuristicFallback = true;
+                  // r264: two passes over the same fallback. Pass 0 applies the provider's exclusion
+                  // list, so furniture is not mistaken for a message and the single-child walk can
+                  // step past a sidebar or toolbar that sits next to the conversation. If the list
+                  // rejects everything the page has, pass 1 runs the fallback exactly as it ran
+                  // before this round: a list that does not fit can cost the label, never the capture.
+                  useExclusionFilter = exclusionsUsable();
+                  for (var p3pass = 0; p3pass < 2 && items.length === 0; p3pass++) {
+                  if (p3pass === 1) useExclusionFilter = false;
                   var mainRoot = document.querySelector('main') || document.body;
                   if (mainRoot) {
                     var topArticles = querySafe(mainRoot, 'article').filter(function(el) {
-                      return !isRootContainer(el) && isElementVisible(el) && !isChromeNode(el) && !isBoilerplateText(el, false);
+                      return !isRootContainer(el) && isElementVisible(el) && !isChromeNode(el) && !isExcludedNode(el) && !isBoilerplateText(el, false);
                     });
                     topArticles = filterOutermostNodes(topArticles);
 
                     if (topArticles.length > 0) {
                       topArticles.forEach(function(el) {
                         var role = inferTurnRole(el, items.length);
-                        var isGptLike = /^conversation-turn-/.test(el.getAttribute('data-testid') || '') || cfg.providerId === 'chatgpt';
+                        var isGptLike = /^$turnTestIdPrefix/.test(el.getAttribute('data-testid') || '') || cfg.providerId === 'chatgpt';
                         pushUnique(el, role, false, resolveContentRootsForTurn(el, role, isGptLike));
                       });
                     } else {
                       function getMeaningfulChildren(node) {
                         return Array.prototype.slice.call(node.children || []).filter(function(child) {
                           if (!child || child.nodeType !== 1 || isRootContainer(child)) return false;
-                          if (!isElementVisible(child) || isChromeNode(child) || isBoilerplateText(child, false)) return false;
+                          if (!isElementVisible(child) || isChromeNode(child) || isExcludedNode(child) || isBoilerplateText(child, false)) return false;
                           var textLen = (child.textContent || '').replace(/\s+/g, ' ').trim().length;
                           return textLen > 0 || !!child.querySelector('pre');
                         });
@@ -4571,17 +4803,21 @@ object TranscriptExtractor {
                             currentGroup.push(node);
                           } else {
                             if (currentGroup.length > 0) {
-                              items.push({ els: currentGroup, sortAnchor: currentGroup[0], role: inferTurnRole(currentGroup[0], items.length) });
+                              pushTurn(currentGroup, currentGroup[0], inferTurnRole(currentGroup[0], items.length));
                             }
                             currentGroup = [node];
                           }
                         }
                         if (currentGroup.length > 0) {
-                          items.push({ els: currentGroup, sortAnchor: currentGroup[0], role: inferTurnRole(currentGroup[0], items.length) });
+                          pushTurn(currentGroup, currentGroup[0], inferTurnRole(currentGroup[0], items.length));
                         }
                       }
                     }
                   }
+                  }
+
+                  // r264: pass 0 found the messages with the provider's exclusion list applied.
+                  // The label is written at the return below, where the message count is known.
                 }
 
                 // Sort strictly in chronological DOM order (unless already ordered by captured snapshot offset)
@@ -4597,9 +4833,29 @@ object TranscriptExtractor {
                   });
                 }
 
+                // r363: when the page produced nothing, which of the three selectors matched nothing. The role is
+                // reported rather than a sentence, because the sentence needs the provider's own selector text and
+                // that lives on the profile in Kotlin, not in this script.
+                function firstMissedRole() {
+                  var probes = [
+                    { role: 'turn', selector: cfg.messageTurnSelector },
+                    { role: 'user', selector: cfg.userMessageSelector },
+                    { role: 'assistant', selector: cfg.assistantMessageSelector }
+                  ];
+                  for (var pi = 0; pi < probes.length; pi++) {
+                    var probe = probes[pi];
+                    if (!probe.selector) continue;
+                    if (querySafe(document, probe.selector).length === 0) return probe.role;
+                  }
+                  return null;
+                }
+
                 var messages = [];
                 for (var idx = 0; idx < items.length; idx++) {
-                  var segs = extractSegments(items[idx].els);
+                  if (!items[idx].role) { unclassifiedTurns++; continue; }
+                  // r390: the turn's reasoning is read as its own part before the answer's text.
+                  var segs = reasoningSegmentsFor(items[idx].sortAnchor, items[idx].els)
+                    .concat(extractSegments(items[idx].els));
                   if (segs.length > 0) {
                     messages.push({ role: items[idx].role, segments: segs });
                   }
@@ -4609,11 +4865,28 @@ object TranscriptExtractor {
                   title: document.title || '',
                   url: window.location.href || '',
                   usedHeuristicFallback: usedHeuristicFallback && messages.length > 0,
+                  // r277: which tier actually read the page, and what the page proposed when it was the
+                  // structural one. The proposal is checked in Kotlin before it is ever stored.
+                  matchedTier: messages.length > 0
+                    ? (cfg.matchedTier || (usedHeuristicFallback ? 'structural' : 'profile'))
+                    : null,
+                  healedSelectorUsed: cfg.matchedHealedSelector || null,
+                  proposedSelector: proposeTurnSelector(items),
                   extractionTier: 'dom_hydrated',
                   // Which selector generation actually described this page, or null when the profile has
                   // no versions. Without it a capture cannot be reproduced: the same profile on a
                   // redesigned page reads differently and nothing in the transcript says why.
-                  matchedVersion: cfg.matchedVersion || null,
+                  // r264: this is the field that already says which selectors described the page.
+                  // A capture only the exclusion pass could produce says so here, in the same
+                  // field, instead of in a second parallel one.
+                  matchedVersion: (messages.length > 0 && useExclusionFilter)
+                    ? 'exclusion-discovery'
+                    : (cfg.matchedVersion || null),
+                  // r363: only when nothing was read. A capture with messages does not need to explain a miss.
+                  selectorMiss: messages.length === 0 ? firstMissedRole() : null,
+                  // r391: turns that were on the page and could not be attributed. The reader drops them rather than
+                  // guessing, and this is the number that lets the file say so.
+                  unclassifiedTurns: unclassifiedTurns,
                   messages: messages
                 });
               } catch (err) {
@@ -4640,7 +4913,19 @@ object TranscriptExtractor {
         timestampMs: Long = System.currentTimeMillis(),
         overrideTranscriptFilePath: String? = null,
         overridePreviewText: String? = null,
-        reachedHistoryBoundary: Boolean = true
+        reachedHistoryBoundary: Boolean = true,
+        /**
+         * r361: why this capture is partial, when the caller knows. A sweep that stopped on its clock passes
+         * [HydrationBudget.clockLimitNote]; null keeps the historical boundary sentence.
+         */
+        historyBoundaryNote: String? = null,
+        /** r315: the route this DOM read was taken on, written into the file's header. */
+        captureMode: String? = null,
+        /**
+         * r321: how much of the page had rendered when this DOM read was taken. The caller measures it with
+         * [buildHydrationQualityScript] and judges it with [HydrationCheck]; the file carries the verdict.
+         */
+        hydration: HydrationCheck.Report? = null
     ): ExtractedTranscript {
         val unwrappedJson = unwrapJsString(rawEvalResult)
         val root = if (unwrappedJson.isNotBlank()) JSONObject(unwrappedJson) else JSONObject()
@@ -4653,10 +4938,22 @@ object TranscriptExtractor {
 
         val messagesJson = root.optJSONArray("messages") ?: JSONArray()
         var codeBlockCount = root.optInt("codeBlockCount", 0)
+        // r391: a message whose role this reader cannot read is not an assistant turn. The script drops an
+        // unattributed turn and counts it; if one ever arrives here anyway, it is dropped and counted here too,
+        // rather than coerced into "assistant" by an else branch.
+        var rolelessPayloadMessages = 0
         val parsedMessages: List<ExtractedMessage> = buildList<ExtractedMessage> {
             for (i in 0 until messagesJson.length()) {
                 val msgObj = messagesJson.optJSONObject(i) ?: continue
-                val role = if (msgObj.optString("role") == "user") "user" else "assistant"
+                val role = when (msgObj.optString("role")) {
+                    "user" -> "user"
+                    "assistant" -> "assistant"
+                    else -> ""
+                }
+                if (role.isEmpty()) {
+                    rolelessPayloadMessages++
+                    continue
+                }
                 val segsArray = msgObj.optJSONArray("segments") ?: JSONArray()
                 val segments: List<TranscriptSegment> = buildList<TranscriptSegment> {
                     for (j in 0 until segsArray.length()) {
@@ -4672,8 +4969,19 @@ object TranscriptExtractor {
                             stripSpeakerLabels(rawContent)
                         }
                         if (content.isNotBlank()) {
-                            if (type == "code") codeBlockCount++
-                            add(TranscriptSegment(type = type, language = language, content = content))
+                            // r390: a reasoning part is kept as one segment. It is not body text: classifying it
+                            // with the text-block reader would fold the model's thinking into the answer's
+                            // paragraphs, and the file could no longer say which part is which.
+                            if (type == "code" || type == "reasoning") {
+                                if (type == "code") codeBlockCount++
+                                add(TranscriptSegment(type = type, language = language, content = content))
+                            } else {
+                                // r281: one classifier for every path. The page hands back a text run; which
+                                // blocks it holds is decided here, by the same function the markdown parsers
+                                // use, so a table in a DOM capture and a table in a data-layer capture are
+                                // the same type.
+                                addAll(classifyTextBlocks(content))
+                            }
                         }
                     }
                 }
@@ -4700,6 +5008,34 @@ object TranscriptExtractor {
             }
         }
 
+        // r328: this path reports its blocks too. Every text run it is handed is classified (code, math,
+        // quote, table, list, text), so there is no unclassified residue to count; a session-API payload
+        // declares its own block types, and the ones this reader declined to read arrive as `unread`.
+        val segmentCounts = messages.flatMap { message -> message.segments }
+            .groupingBy { segment -> segment.type }.eachCount()
+        val unreadBlocks = buildMap {
+            val unreadJson = root.optJSONObject("unread") ?: JSONObject()
+            for (key in unreadJson.keys()) {
+                val count = unreadJson.optInt(key, 0)
+                if (count > 0) put(key, count)
+            }
+        }
+        val integrityNote = TranscriptIntegrity.textPathLine(
+            segmentsByType = segmentCounts,
+            messageCount = messages.size,
+            unread = unreadBlocks
+        )
+        // r390: turns the reader could read but could not attribute. The file says how many and why, because a
+        // transcript that is missing turns and does not say so is the failure this app exists to stop.
+        val unclassifiedTurns = root.optInt("unclassifiedTurns", 0) + rolelessPayloadMessages
+        val roleDropNote = if (unclassifiedTurns > 0) {
+            unclassifiedTurns.toString() + " turn(s) on the page could not be given a role from " +
+                providerLabel + "'s own selectors, so they were left out rather than labelled. " +
+                "This file is missing them."
+        } else {
+            null
+        }
+
         val markdown = formatTranscriptMarkdown(
             providerLabel = providerLabel,
             sourceUrl = sourceUrl,
@@ -4707,10 +5043,15 @@ object TranscriptExtractor {
             messages = messages,
             timestampMs = timestampMs,
             reachedHistoryBoundary = reachedHistoryBoundary,
+            historyBoundaryNote = historyBoundaryNote,
             duplicateMessageCount = (parsedMessages.size - messages.size).coerceAtLeast(0),
             extractionTier = extractionTier,
             usedHeuristicFallback = usedHeuristicFallback,
-            selectorVersion = matchedSelectorVersion
+            selectorVersion = matchedSelectorVersion,
+            captureMode = captureMode,
+            integrityNote = integrityNote,
+            roleDropNote = roleDropNote,
+            hydration = hydration
         )
 
         return ExtractedTranscript(
@@ -4724,10 +5065,16 @@ object TranscriptExtractor {
             usedHeuristicFallback = usedHeuristicFallback,
             extractionTier = extractionTier,
             matchedSelectorVersion = matchedSelectorVersion,
+            // r277: which tier read the page, and the proposal the page made when it was the structural one.
+            matchedTier = root.optString("matchedTier").takeIf { it.isNotBlank() && it != "null" },
+            healedSelectorUsed = root.optString("healedSelectorUsed").takeIf { it.isNotBlank() && it != "null" },
+            proposedSelector = root.optString("proposedSelector").takeIf { it.isNotBlank() && it != "null" },
+            selectorMiss = root.optString("selectorMiss").takeIf { it.isNotBlank() && it != "null" },
             transcriptFilePath = overrideTranscriptFilePath.orEmpty(),
             previewText = overridePreviewText.orEmpty(),
             rawMessageCount = parsedMessages.size,
-            duplicateMessageCount = (parsedMessages.size - messages.size).coerceAtLeast(0)
+            duplicateMessageCount = (parsedMessages.size - messages.size).coerceAtLeast(0),
+            partialNote = roleDropNote
         )
     }
 
@@ -4801,6 +5148,11 @@ object TranscriptExtractor {
         messageCount: Int,
         timestampMs: Long = System.currentTimeMillis(),
         reachedHistoryBoundary: Boolean = true,
+        /**
+         * r361: the sentence that replaces [HISTORY_BOUNDARY_WARNING] when the caller knows why the capture is
+         * partial - a sweep that stopped on its clock, for instance. Null keeps the historical sentence.
+         */
+        historyBoundaryNote: String? = null,
         duplicateMessageCount: Int = 0,
         extractionTier: String = "",
         usedHeuristicFallback: Boolean = false,
@@ -4809,7 +5161,61 @@ object TranscriptExtractor {
          * r135 put it on the transcript and r136 in the diagnostic log; the export is the artifact the
          * user keeps, and it was the one place that still could not say which selectors ran.
          */
-        selectorVersion: String? = null
+        selectorVersion: String? = null,
+        /**
+         * r278: the data layer that answered, when one did. The file is what the user keeps, and "which of the
+         * two readers produced this" is the first question a wrong transcript raises.
+         */
+        dataLayerSource: String? = null,
+        /**
+         * r315: which route produced this file - the provider's own data, its session API, a scroll capture,
+         * or a scroll capture the endpoint mode fell back to. The setting has to be checkable from the
+         * artefact, so the route is in the artefact.
+         */
+        captureMode: String? = null,
+        /**
+         * r317: the block-level report ported from promptfold. Present when the reader that produced this
+         * transcript counted its blocks, which is every parser that walks a provider's content array.
+         */
+        integrity: TranscriptIntegrity.Report? = null,
+        /** r318: a single line for a payload with no block taxonomy, used instead of [integrity]. */
+        integrityNote: String? = null,
+        /**
+         * r389b: a note that is evidence the capture reached the conversation's own beginning.
+         *
+         * Deliberately not [historyBoundaryNote]: that one says the capture stopped early and is written only when
+         * the read could not reach the start. This one says the opposite, in the same place above the metadata
+         * fields, so a reader - and [com.multiai.browser.data.export.BulkExport.assess] - can tell a file that
+         * states it is whole from a file that says nothing at all.
+         */
+        endNote: String? = null,
+        /**
+         * r390: the sentence that says how many turns were left out because their role could not be established
+         * from the provider's own selectors.
+         *
+         * It is its own note rather than a boundary note because it is a different fact: the capture can have
+         * reached the conversation's beginning and still not hold every turn, and a file that said "the oldest
+         * turns may be omitted" would be naming the wrong cause.
+         */
+        roleDropNote: String? = null,
+        /**
+         * r390: what kinds of part the capture holds, e.g. `text 40, reasoning 3, code 1`.
+         *
+         * The file is the thing a person keeps, so the file says what is in it. Null on a capture that has no
+         * segments to count.
+         */
+        partsNote: String? = null,
+        /**
+         * r321: the hydration report for a DOM read, ported from ophel's per-turn checks. Null on every
+         * capture that did not read the DOM, so a data-layer file says nothing about hydration.
+         */
+        hydration: HydrationCheck.Report? = null,
+        /**
+         * r323: when that report was taken. The programmatic read measures the page it just extracted; the
+         * manual capture measures once, when the capture ends. The file says which, because the two are
+         * different claims about the same numbers.
+         */
+        hydrationMoment: String = "when this page was read"
     ): String {
         val formattedTime = DateTimeFormatter.ISO_OFFSET_DATE_TIME
             .withZone(ZoneId.systemDefault())
@@ -4819,7 +5225,17 @@ object TranscriptExtractor {
             appendLine("# $pageTitle")
             appendLine()
             if (!reachedHistoryBoundary) {
-                appendLine("> **Note:** Reached maximum scroll hydration safety limit; oldest turns may be omitted from this export.")
+                val note = historyBoundaryNote
+                    ?: (HISTORY_BOUNDARY_WARNING + "; oldest turns may be omitted from this export.")
+                appendLine("> **Note:** " + note)
+                appendLine()
+            }
+            if (endNote != null) {
+                appendLine("> **Note:** " + endNote)
+                appendLine()
+            }
+            if (roleDropNote != null) {
+                appendLine("> **Note:** " + roleDropNote)
                 appendLine()
             }
             appendLine("- **Provider**: $providerLabel")
@@ -4832,6 +5248,9 @@ object TranscriptExtractor {
                     "- **Messages**: $messageCount"
                 }
             )
+            if (partsNote != null) {
+                appendLine("- **Parts**: $partsNote")
+            }
             if (extractionTier.isNotBlank()) {
                 appendLine(
                     "- **Extraction**: $extractionTier (heuristic fallback: " +
@@ -4840,6 +5259,32 @@ object TranscriptExtractor {
             }
             if (!selectorVersion.isNullOrBlank()) {
                 appendLine("- **Selectors**: $selectorVersion")
+            }
+            if (!dataLayerSource.isNullOrBlank()) {
+                appendLine("- **Read from**: $dataLayerSource")
+            }
+            if (!captureMode.isNullOrBlank()) {
+                appendLine("- **Capture mode**: $captureMode")
+            }
+            if (integrity != null) {
+                appendLine(TranscriptIntegrity.summaryLine(integrity))
+                val warnings = TranscriptIntegrity.warningLines(integrity)
+                if (warnings.isNotEmpty()) {
+                    appendLine()
+                    warnings.forEach { appendLine(it) }
+                }
+            } else if (!integrityNote.isNullOrBlank()) {
+                appendLine(integrityNote)
+            }
+            // r321: the companion line. A DOM read can name both what it could not classify (nothing, for
+            // now - the DOM path has no block taxonomy) and what may not have loaded, in the same header.
+            if (hydration != null) {
+                appendLine(HydrationCheck.summaryLine(hydration))
+                val hydrationWarnings = HydrationCheck.warningLines(hydration, hydrationMoment)
+                if (hydrationWarnings.isNotEmpty()) {
+                    appendLine()
+                    hydrationWarnings.forEach { appendLine(it) }
+                }
             }
             appendLine()
             appendLine("> **Note:** Messages are listed in chronological order starting with the user's opening prompt (Turn 1 = User, Turn 2 = AI, etc., unless consecutive messages were sent).")
@@ -4860,7 +5305,16 @@ object TranscriptExtractor {
         appendLine(if (message.role.equals("user", ignoreCase = true)) "**User**" else "**Assistant**")
         appendLine()
         message.segments.forEach { segment ->
-            if (segment.type == "code") {
+            // r390: the model's reasoning, when the page exposes it, is kept and marked as its own part. Quoted so
+            // it reads as an aside rather than as the answer, and so the PDF and the image show it as prose.
+            if (segment.type == "reasoning") {
+                appendLine("**Reasoning**")
+                appendLine()
+                segment.content.trim().lines().forEach { line ->
+                    appendLine(if (line.isBlank()) ">" else "> " + line)
+                }
+                appendLine()
+            } else if (segment.type == "code") {
                 val fenceLang = segment.language.trim()
                 val trimmedCode = segment.content.trimEnd()
                 val maxRun = BACKTICK_RUN_REGEX.findAll(trimmedCode).maxOfOrNull { it.value.length } ?: 0
@@ -4876,6 +5330,32 @@ object TranscriptExtractor {
         }
     }.toString()
 
+    /**
+     * r390: what kinds of part this capture holds, as the header line states it.
+     *
+     * It is an inventory, not a claim: it lists the segment types that are in the file and how many of each. A
+     * capture with no reasoning says nothing about reasoning, because this app cannot tell "the page had none"
+     * from "this profile did not look for it" - and inventing the second would be the silence it is replacing.
+     */
+    fun partsNoteFor(messages: List<ExtractedMessage>): String? =
+        partsNoteForCounts(messages.flatMap { it.segments }.groupingBy { it.type }.eachCount())
+
+    /**
+     * r390: the same line from counts instead of a list.
+     *
+     * The streamed Gemini capture and the manual scroll spool both let the turns leave memory as they arrive, so
+     * neither holds a list to count at the end. They count segment types on the way past - a map of a few small
+     * ints, which is not the memory promise those routes exist to keep - and ask for the line here, so the two
+     * routes and the whole-file formatter cannot drift into saying it differently.
+     */
+    fun partsNoteForCounts(counts: Map<String, Int>): String? {
+        if (counts.isEmpty()) return null
+        val order = listOf("text", "reasoning", "code", "math", "quote", "table", "list")
+        val known = order.filter { counts.containsKey(it) }.map { it + " " + counts.getValue(it) }
+        val rest = counts.keys.filter { it !in order }.sorted().map { it + " " + counts.getValue(it) }
+        return (known + rest).joinToString(", ")
+    }
+
     /** One numbered turn block, heading included. */
     fun formatTurnBlock(index: Int, message: ExtractedMessage): String = buildString {
         appendLine("### Turn ${index + 1}")
@@ -4890,10 +5370,26 @@ object TranscriptExtractor {
         messages: List<ExtractedMessage>,
         timestampMs: Long = System.currentTimeMillis(),
         reachedHistoryBoundary: Boolean = true,
+        /** r361: the caller's own reason for a partial capture, carried into the header note. */
+        historyBoundaryNote: String? = null,
         duplicateMessageCount: Int = 0,
         extractionTier: String = "",
         usedHeuristicFallback: Boolean = false,
-        selectorVersion: String? = null
+        selectorVersion: String? = null,
+        dataLayerSource: String? = null,
+        captureMode: String? = null,
+        integrity: TranscriptIntegrity.Report? = null,
+        integrityNote: String? = null,
+        /** r389b: evidence that the capture reached the conversation's own beginning, when it did. */
+        endNote: String? = null,
+        /** r390: how many turns were dropped for want of a role, and why, when any were. */
+        roleDropNote: String? = null,
+        /** r390: the kinds of part the capture holds, from [partsNoteFor]. */
+        partsNote: String? = null,
+        /** r321: the hydration report for a DOM read; null for every other route. */
+        hydration: HydrationCheck.Report? = null,
+        /** r323: when that report was taken, carried into the header sentence. */
+        hydrationMoment: String = "when this page was read"
     ): String {
         val header = formatTranscriptHeader(
             providerLabel = providerLabel,
@@ -4902,10 +5398,22 @@ object TranscriptExtractor {
             messageCount = messages.size,
             timestampMs = timestampMs,
             reachedHistoryBoundary = reachedHistoryBoundary,
+            historyBoundaryNote = historyBoundaryNote,
             duplicateMessageCount = duplicateMessageCount,
             extractionTier = extractionTier,
             usedHeuristicFallback = usedHeuristicFallback,
-            selectorVersion = selectorVersion
+            selectorVersion = selectorVersion,
+            dataLayerSource = dataLayerSource,
+            captureMode = captureMode,
+            integrity = integrity,
+            integrityNote = integrityNote,
+            endNote = endNote,
+            roleDropNote = roleDropNote,
+            // r390: the note is the caller's when it has one, and computed from the list otherwise - the stream
+            // route keeps no list and passes the note it accumulated as the turns went by.
+            partsNote = partsNote ?: partsNoteFor(messages),
+            hydration = hydration,
+            hydrationMoment = hydrationMoment
         )
         if (messages.isEmpty()) {
             return (header + "_No chat messages matched the configured CSS selectors on this page._")
@@ -4953,6 +5461,96 @@ object TranscriptExtractor {
      * containing only page metadata — no messages array, no markdown content.
      * Safe to return over evaluateJavascript for any conversation size.
      */
+    /**
+     * r321: measures every assistant turn the way ophel decides whether it is still a skeleton.
+     *
+     * The judgement is not made here. This script only reports what the page shows - the body's height, its
+     * text length, the tallest rich-content node with a non-zero width, whether a loading indicator is
+     * visible inside it, and whether a rendered block is present - and [HydrationCheck.judge] applies the
+     * thresholds, in Kotlin, where a JVM test can pin each one. A threshold written inside injected JavaScript
+     * could not be tested at all, which is how the two selector copies in r320 drifted unnoticed.
+     *
+     * Only turns where the profile's assistant selector matched are measured, so the report counts assistant
+     * turns rather than every turn. A profile whose assistant selector matches nothing on the page falls back
+     * to measuring every turn, and the report then says how many it looked at rather than claiming a clean
+     * read: a page that rendered nothing must not look like a page with nothing wrong.
+     */
+    fun buildHydrationQualityScript(profile: ScraperProfile, healedSelector: String? = null): String {
+        val turnSelector = jsSingleQuoted(healedSelector?.takeIf { it.isNotBlank() } ?: profile.messageTurnSelector)
+        val assistantSelector = jsSingleQuoted(profile.assistantMessageSelector)
+        // r324: what counts as a rendered block is the provider's, not ChatGPT's. The table and its citations
+        // live in ProviderRenderSets, so the script carries no selector of its own.
+        val richSelector = jsSingleQuoted(ProviderRenderSets.forProvider(profile.providerId).selector)
+        return """
+            (function() {
+              try {
+                var TURN_SELECTOR = '$turnSelector';
+                var ASSISTANT_SELECTOR = '$assistantSelector';
+                var RICH_SELECTOR = '$richSelector';
+                var BLOCK_SELECTOR = 'p, ul, ol, blockquote, h1, h2, h3, pre, table, img, canvas, .cm-editor, .katex';
+                var LOADING_SELECTOR = '[data-loading-indicator]';
+                var turns = [];
+                try { turns = Array.prototype.slice.call(document.querySelectorAll(TURN_SELECTOR)); } catch (_) { turns = []; }
+                var bodies = [];
+                for (var i = 0; i < turns.length; i++) {
+                  var body = null;
+                  try { body = turns[i].querySelector(ASSISTANT_SELECTOR); } catch (_) { body = null; }
+                  if (body) bodies.push(body);
+                }
+                if (bodies.length === 0) bodies = turns;
+                var out = [];
+                for (var b = 0; b < bodies.length; b++) {
+                  var node = bodies[b];
+                  var rect = node.getBoundingClientRect ? node.getBoundingClientRect() : { width: 0, height: 0 };
+                  var richHeight = 0;
+                  var richNodes = [];
+                  try { richNodes = Array.prototype.slice.call(node.querySelectorAll(RICH_SELECTOR)); } catch (_) { richNodes = []; }
+                  for (var r = 0; r < richNodes.length; r++) {
+                    var richRect = richNodes[r].getBoundingClientRect ? richNodes[r].getBoundingClientRect() : { width: 0, height: 0 };
+                    if (richRect.width > 0 && richRect.height > richHeight) richHeight = Math.round(richRect.height);
+                  }
+                  var busy = false;
+                  var indicators = [];
+                  try { indicators = Array.prototype.slice.call(node.querySelectorAll(LOADING_SELECTOR)); } catch (_) { indicators = []; }
+                  for (var k = 0; k < indicators.length; k++) {
+                    var indicator = indicators[k];
+                    if (indicator.closest && indicator.closest('button, header, form')) continue;
+                    var style = window.getComputedStyle ? window.getComputedStyle(indicator) : null;
+                    if (style && (style.display === 'none' || style.visibility === 'hidden')) continue;
+                    var indRect = indicator.getBoundingClientRect ? indicator.getBoundingClientRect() : { width: 0, height: 0 };
+                    if (indRect.width > 0 || indRect.height > 0) { busy = true; break; }
+                  }
+                  var block = false;
+                  var blocks = [];
+                  try { blocks = Array.prototype.slice.call(node.querySelectorAll(BLOCK_SELECTOR)); } catch (_) { blocks = []; }
+                  for (var c = 0; c < blocks.length; c++) {
+                    if (blocks[c].closest && blocks[c].closest('button')) continue;
+                    block = true;
+                    break;
+                  }
+                  out.push({
+                    h: Math.round(rect.height),
+                    t: (node.textContent || '').trim().length,
+                    rich: richHeight,
+                    busy: busy,
+                    block: block
+                  });
+                }
+                // r323: the page the numbers describe. A measurement of another page must not be written
+                // into a file about this one, so the caller compares this with the URL it captured.
+                var pageUrl = (window.location && window.location.href) ? window.location.href : '';
+                return JSON.stringify({ url: pageUrl, turns: out });
+              } catch (e) {
+                return JSON.stringify({ turns: [], error: String(e) });
+              }
+            })();
+        """.trimIndent()
+    }
+
+    /** r321: a selector inside a single-quoted JavaScript string, escaped so a quote in a selector is safe. */
+    private fun jsSingleQuoted(raw: String): String =
+        raw.replace("\\", "\\\\").replace("'", "\\'")
+
     fun buildMetadataScript(): String = """
 (function() {
   try {

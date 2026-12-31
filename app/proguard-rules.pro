@@ -1,75 +1,31 @@
-# ==============================================================================
-# 1. KEEP ALL APP CLASSES & METHODS (100% Release Stability)
-# ==============================================================================
-# Prevents R8 from stripping or renaming ANY class, bridge, ViewModel, or model
-# inside your app package, ensuring Release behaves identically to Debug.
--keep class com.multiai.browser.** { *; }
--keepclassmembers class com.multiai.browser.** { *; }
+# Multi-AI Browser - R8 rules.
+#
+# r394: minification is OFF in app/build.gradle.kts, and this file exists so the round that turns it on has a
+# starting point rather than an empty file. Every rule below is a thing R8 removes by default and the app needs at
+# runtime. None of it has been exercised by a minified build yet.
 
-# ==============================================================================
-# 2. WEBVIEW, JAVASCRIPT BRIDGES & GOOGLE OAUTH POPUPS
-# ==============================================================================
--keepattributes JavascriptInterface
--keepattributes *Annotation*
--keepattributes Signature
--keepattributes InnerClasses
--keepattributes EnclosingMethod
-
+# The WebView bridge. The extractor and the capture scripts call these by name from JavaScript, which R8 cannot see.
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }
+-keep class com.multiai.browser.webview.** { *; }
+-keep class com.multiai.browser.scraper.** { *; }
 
--keep class * extends android.webkit.WebViewClient { *; }
--keep class * extends android.webkit.WebChromeClient { *; }
--keep class androidx.webkit.** { *; }
--dontwarn androidx.webkit.**
-
-# ==============================================================================
-# 3. ROOM DATABASE & SERIALIZATION (JSON / GSON / KOTLINX)
-# ==============================================================================
+# Room generates implementations by name and reads entity classes reflectively.
 -keep class * extends androidx.room.RoomDatabase { *; }
 -keep @androidx.room.Entity class * { *; }
--keep @androidx.room.Dao interface * { *; }
+-dontwarn androidx.room.paging.**
 
--keep class com.google.gson.** { *; }
--keep class kotlinx.serialization.** { *; }
--keepclassmembers class * {
-    @com.google.gson.annotations.SerializedName <fields>;
-    @kotlinx.serialization.SerialName <fields>;
-}
-
-# ==============================================================================
-# 4. NETWORKING, COROUTINES, COMPOSE & SECURITY CRYPTO
-# ==============================================================================
--keep class okhttp3.** { *; }
--keep class okio.** { *; }
+# OkHttp/Okio ship optional platform hooks that are absent on Android.
 -dontwarn okhttp3.**
 -dontwarn okio.**
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
 
--keep class kotlinx.coroutines.** { *; }
+# Kotlin metadata and coroutines.
+-keepclassmembers class kotlin.Metadata { *; }
 -dontwarn kotlinx.coroutines.**
 
--keep class androidx.compose.** { *; }
--dontwarn androidx.compose.**
-
--keep class androidx.security.crypto.** { *; }
--keep class com.google.crypto.tink.** { *; }
--dontwarn com.google.errorprone.annotations.**
--dontwarn com.google.crypto.tink.**
-
-# ==============================================================================
-# 5. GENERAL ANDROID & REFLECTION SAFETY
-# ==============================================================================
--keepclasseswithmembernames class * {
-    native <methods>;
-}
--keepclassmembers enum * {
-    public static **[] values();
-    public static ** valueOf(java.lang.String);
-}
--keepclassmembers class * implements android.os.Parcelable {
-    public static final ** CREATOR;
-}
+# Keep the enums the menu and the catalogue switch over by name.
+-keepclassmembers enum * { *; }

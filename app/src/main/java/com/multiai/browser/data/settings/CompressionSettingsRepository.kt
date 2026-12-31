@@ -42,9 +42,11 @@ enum class LlmProviderFormat(
 /**
  * How a transcript is taken out of a provider page.
  *
- * The two modes are deliberately exclusive rather than a fallback chain: an export that silently
- * switched paths would produce a file whose header says one thing and whose content came from
- * another.
+ * r315: the modes now mean exactly what their names say, and the one place that decides is
+ * `CaptureRoute`. ENDPOINT_ONLY reads the provider's own data and, when a provider has no such read,
+ * continues as a manual scroll instead of stopping; MANUAL_SCROLL never reads the provider's own data at
+ * all. A route that falls back would still be honest here because the saved file's header names the route
+ * that produced it, which is what the old "exclusive, never a fallback chain" rule was protecting.
  */
 enum class ExtractionMode(
     val displayName: String,
@@ -52,15 +54,17 @@ enum class ExtractionMode(
 ) {
     MANUAL_SCROLL(
         displayName = "Manual scrolling (default)",
-        description = "The app never moves the page. You scroll up through the conversation and " +
-            "every turn you pass is written to the file immediately, so an eviction or a crash " +
-            "leaves what was captured. Press Save again when you reach the top."
+        description = "The app never moves the page and never reads the provider's own data. You " +
+            "scroll up through the conversation and every turn you pass is written to the file " +
+            "immediately, so an eviction or a crash leaves what was captured. Press Save again when " +
+            "you reach the top."
     ),
     ENDPOINT_ONLY(
         displayName = "Instant provider endpoint",
-        description = "Reads the transcript from the provider's own session API in one shot. " +
-            "ChatGPT, Claude and DeepSeek support it. Gemini and Duck.ai have no such endpoint, " +
-            "so extraction there reports that this mode does not apply instead of falling back."
+        description = "Reads the transcript from the provider's own data in one shot: ChatGPT, " +
+            "Claude, DeepSeek, Gemini and Perplexity support it. On a provider with no such read the " +
+            "capture continues as a manual scroll instead of stopping, and the saved file says which " +
+            "of the two produced it."
     )
 }
 
@@ -146,6 +150,38 @@ data class CompressionSettings(
     val autoContinueSameProvider: Boolean = true,
     /** r156: when on, a request to a provider that is not free is refused before it is sent. */
     val freeOnlyMode: Boolean = false,
+    /**
+     * R04b: whether a request may declare tools to the provider. Off by default, and off is the old body.
+     *
+     * Some gateways answer 400 to a `tools` field they do not know, so this is not a preference to default
+     * on: with it off the request is exactly what the app sent before tools existed.
+     */
+    val toolCallingEnabled: Boolean = false,
+    /**
+     * R06: whether the message the app types into a provider's web page carries the in-page tool protocol.
+     *
+     * Off by default, and off is the old message: with it off the app types exactly the bytes it typed
+     * before this switch existed. On is not silent - the preamble goes into the composer in front of the
+     * user's own text, so he reads it there before he presses send.
+     */
+    val inPageToolsEnabled: Boolean = false,
+    /**
+     * R06c: whether a tool result may carry the full address of the source chat instead of just its origin.
+     *
+     * Off by default, and off is the safe answer: a chat's address is a conversation identifier, and a result
+     * typed into another provider's page would hand that provider an identifier for a conversation it has
+     * nothing to do with. Turning this on says the user wants that anyway.
+     */
+    val inPageToolFullUrlEnabled: Boolean = false,
+    /**
+     * R05: the remote MCP server to connect to. Empty means none, and none changes nothing.
+     *
+     * A URL and a transport rather than a server list: this round connects to one server, and a list with no
+     * install flow behind it would be a screen that cannot do what it looks like it does.
+     */
+    val mcpServerUrl: String = "",
+    /** R05: "streamable-http" or "sse". Anything else is read as streamable-http. */
+    val mcpTransport: String = "streamable-http",
     val verbatimTailTurns: Int = DEFAULT_VERBATIM_TAIL_TURNS,
     val apiProfiles: List<ApiProfile> = emptyList()
 ) {
@@ -487,6 +523,19 @@ data class CompressionSettings(
          * anything at all when the mode is off. A base URL that matches no preset is refused rather than
          * allowed, because a custom endpoint is an unknown price and the mode exists to stop the unknown.
          */
+        /**
+         * r334: the rule free-only mode actually applies, as the sentence the switch shows.
+         *
+         * The switch used to say "refuses a provider that is not free", which is one of the three rules
+         * [freeOnlyRefusal] applies and not the surprising one: an endpoint that matches no preset is refused
+         * too, because its price is unknown. The sentence lives next to the rule so the two cannot drift, and a
+         * test asserts both.
+         */
+        fun freeOnlyRuleSentence(): String =
+            "Refuses to send a request to a provider that is not free: a model on this device (localhost, " +
+                "127.x, 10.0.2.2, .local) is always allowed, a preset marked free tier is allowed, and an " +
+                "endpoint that matches no preset is refused because its price is unknown."
+
         fun freeOnlyRefusal(baseUrl: String, freeOnly: Boolean): String? {
             if (!freeOnly) return null
             val trimmed = baseUrl.trim().trimEnd('/')
@@ -664,6 +713,11 @@ class CompressionSettingsRepository(appContext: Context) {
             .putInt(KEY_TARGET_BUDGET_CHARS, sanitized.targetBudgetChars)
             .putBoolean(KEY_AUTO_CONTINUE_SAME_PROVIDER, sanitized.autoContinueSameProvider)
             .putBoolean(KEY_FREE_ONLY_MODE, sanitized.freeOnlyMode)
+            .putBoolean(KEY_TOOL_CALLING_ENABLED, sanitized.toolCallingEnabled)
+            .putBoolean(KEY_IN_PAGE_TOOLS_ENABLED, sanitized.inPageToolsEnabled)
+            .putBoolean(KEY_IN_PAGE_TOOL_FULL_URL_ENABLED, sanitized.inPageToolFullUrlEnabled)
+            .putString(KEY_MCP_SERVER_URL, sanitized.mcpServerUrl)
+            .putString(KEY_MCP_TRANSPORT, sanitized.mcpTransport)
             .putInt(KEY_VERBATIM_TAIL_TURNS, sanitized.verbatimTailTurns)
             .putString(KEY_API_PROFILES, serializeApiProfiles(sanitized.apiProfiles))
             .apply()
@@ -713,6 +767,11 @@ class CompressionSettingsRepository(appContext: Context) {
         )
         val autoContinueSameProvider = prefs.getBoolean(KEY_AUTO_CONTINUE_SAME_PROVIDER, true)
         val freeOnlyMode = prefs.getBoolean(KEY_FREE_ONLY_MODE, false)
+        val toolCallingEnabled = prefs.getBoolean(KEY_TOOL_CALLING_ENABLED, false)
+        val inPageToolsEnabled = prefs.getBoolean(KEY_IN_PAGE_TOOLS_ENABLED, false)
+        val inPageToolFullUrlEnabled = prefs.getBoolean(KEY_IN_PAGE_TOOL_FULL_URL_ENABLED, false)
+        val mcpServerUrl = prefs.getString(KEY_MCP_SERVER_URL, "").orEmpty()
+        val mcpTransport = prefs.getString(KEY_MCP_TRANSPORT, "streamable-http").orEmpty()
         val verbatimTailTurns = prefs.getInt(
             KEY_VERBATIM_TAIL_TURNS,
             CompressionSettings.DEFAULT_VERBATIM_TAIL_TURNS
@@ -732,6 +791,11 @@ class CompressionSettingsRepository(appContext: Context) {
                 targetBudgetChars = targetBudgetChars,
                 autoContinueSameProvider = autoContinueSameProvider,
                 freeOnlyMode = freeOnlyMode,
+                toolCallingEnabled = toolCallingEnabled,
+                inPageToolsEnabled = inPageToolsEnabled,
+                inPageToolFullUrlEnabled = inPageToolFullUrlEnabled,
+                mcpServerUrl = mcpServerUrl,
+                mcpTransport = mcpTransport,
                 verbatimTailTurns = verbatimTailTurns,
                 apiProfiles = apiProfiles
             )
@@ -852,6 +916,11 @@ class CompressionSettingsRepository(appContext: Context) {
         private const val KEY_TARGET_BUDGET_CHARS = "target_budget_chars"
         private const val KEY_AUTO_CONTINUE_SAME_PROVIDER = "auto_continue_same_provider"
         private const val KEY_FREE_ONLY_MODE = "free_only_mode"
+        private const val KEY_TOOL_CALLING_ENABLED = "tool_calling_enabled"
+        private const val KEY_IN_PAGE_TOOLS_ENABLED = "in_page_tools_enabled"
+        private const val KEY_IN_PAGE_TOOL_FULL_URL_ENABLED = "in_page_tool_full_url_enabled"
+        private const val KEY_MCP_SERVER_URL = "mcp_server_url"
+        private const val KEY_MCP_TRANSPORT = "mcp_transport"
         private const val KEY_VERBATIM_TAIL_TURNS = "verbatim_tail_turns"
         private const val KEY_API_PROFILES = "api_profiles"
     }

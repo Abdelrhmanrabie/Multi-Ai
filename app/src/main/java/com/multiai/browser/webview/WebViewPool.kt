@@ -30,12 +30,14 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.WebStorage
+import androidx.webkit.ScriptHandler
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import com.multiai.browser.data.export.TranscriptExporter
 import com.multiai.browser.data.local.BrowserDatabase
 import com.multiai.browser.data.local.TabVisitedSitesRepository
-import com.multiai.browser.model.AiPreset
+import com.multiai.browser.data.catalog.ProviderEntry
 import com.multiai.browser.scraper.DiagnosticRecorder
 import com.multiai.browser.scraper.ScraperConfigRepository
 import com.multiai.browser.scraper.TranscriptExtractor
@@ -55,6 +57,11 @@ data class TabSiteDataClearResult(
     val domainsCleared: Int,
     val storageCleared: Boolean
 )
+
+/**
+ * r390: what a download actually did. See [WebViewEventListener.onFileDownloaded].
+ */
+enum class FileDownloadOutcome { STARTED, SAVED_TO_DOWNLOADS, SAVED_INSIDE_APP_ONLY, FAILED }
 
 interface WebViewEventListener {
     fun onTabUpdated(
@@ -79,13 +86,52 @@ interface WebViewEventListener {
     fun onCloseOAuthPopup(popupWebView: WebView)
     fun onQuotaLimitDetected(tabId: String, reason: String)
 
+    /**
+     * r257: whether the in-page tools switch is on. The document-start mechanism is gated on that switch
+     * rather than a second one of its own: nothing visible is built on it yet, so a separate switch would
+     * control a mechanism the user cannot see working. Default false so the mechanism is off unless a
+     * caller says otherwise.
+     */
+    fun isDocumentStartEnabled(): Boolean = false
+
+    /**
+     * r257: said once per process when the device's WebView cannot run a document-start script. Default
+     * no-op so an implementor that does not care about the line does not have to declare it.
+     */
+    fun onDocumentStartUnavailable(reason: String) {}
+
+    /**
+     * r394: what desktop mode actually achieved on the page that just loaded.
+     *
+     * The toggle used to change the user agent and say "Desktop enabled", which was true of the agent string and
+     * false of the page: a responsive site lays itself out from the layout viewport, so it stayed mobile. This is
+     * the page's own answer to "how wide did you lay out", reported so the toggle can say what happened instead of
+     * what it intended.
+     */
+    fun onDesktopLayoutChecked(tabId: String, verdict: DesktopViewport.Verdict) = Unit
+
     /** A provider-side error that is not a quota state. Never a reason to move off the provider. */
     fun onTransientError(tabId: String, reason: String) = Unit
     fun onLongChatThresholdExceeded(tabId: String, charCount: Int)
     fun onChatLengthUpdated(tabId: String, charCount: Int)
     fun onDraftBackupAvailable(tabId: String, draftText: String?)
     fun onAudioPermissionRequested(request: PermissionRequest)
-    fun onFileDownloaded(fileName: String)
+
+    /**
+     * r390: how a download ended, in the four states the code can actually know.
+     *
+     * Before this round the listener was told a file name and nothing else, so every path - including the one
+     * where the enqueue had just thrown - produced "Saved download to Downloads/<name>". A message may only say
+     * what one of these four says, because each one is something this class has established:
+     *
+     * - [STARTED]: DownloadManager accepted the request. It has not finished, and may still fail; Android's own
+     *   notification is what reports the outcome.
+     * - [SAVED_TO_DOWNLOADS]: the bytes were written and the public Downloads row exists, which is
+     *   [com.multiai.browser.data.export.ExportResult.publicDownloadUri] being non-null.
+     * - [SAVED_INSIDE_APP_ONLY]: the bytes are in the app's own storage, and the Downloads copy could not be made.
+     * - [FAILED]: nothing was written. [detail] says what stopped it, in words the person can read.
+     */
+    fun onFileDownloaded(fileName: String, outcome: FileDownloadOutcome, detail: String? = null)
     fun onMainFrameError(tabId: String, failingUrl: String, errorCode: Int, description: String)
     fun onMainFrameRecovered(tabId: String)
 }
@@ -106,10 +152,20 @@ class WebViewPool(
     private val scraperConfigRepository: ScraperConfigRepository,
     private val transcriptExporter: TranscriptExporter,
     private val listener: WebViewEventListener,
-    private val maxActiveWebViews: Int = MAX_ACTIVE_WEBVIEWS,
+    initialMaxActiveWebViews: Int = MAX_ACTIVE_WEBVIEWS,
     private val userAgentExceptions: com.multiai.browser.scraper.UserAgentExceptionsRepository =
         com.multiai.browser.scraper.UserAgentExceptionsRepository(appContext)
 ) {
+    /**
+     * r274: the keep-alive cap, changeable from Settings. It started life as a constructor constant, which is why
+     * it is a var here rather than a val: the pool's eviction rules already read it on every trim, so a new cap
+     * takes effect on the next trim instead of needing a second code path.
+     */
+    private var maxActiveWebViews: Int = initialMaxActiveWebViews.coerceAtLeast(MIN_ACTIVE_WEBVIEWS)
+
+    /** r274: the reading size every page is loaded at, in percent. 100 is the page's own size. */
+    private var textZoomPercent: Int = DEFAULT_TEXT_ZOOM_PERCENT
+
     private val tabVisitedSitesRepository =
         TabVisitedSitesRepository(BrowserDatabase.getInstance(appContext).tabVisitedSitesDao())
     private val siteDataCleaner = SiteDataCleaner()
@@ -123,7 +179,7 @@ class WebViewPool(
     )
     private val instances = LinkedHashMap<String, WebView>()
     private val lruOrder = ArrayDeque<String>()
-    private val tabPresets = LinkedHashMap<String, AiPreset>()
+    private val tabProviders = LinkedHashMap<String, ProviderEntry>()
     private val tabDesktopModes = LinkedHashMap<String, Boolean>()
     private val tabLastKnownUrls = LinkedHashMap<String, String>()
     private val pausedTabIds = mutableSetOf<String>()
@@ -132,6 +188,13 @@ class WebViewPool(
     private val activePopups = Collections.newSetFromMap(WeakHashMap<WebView, Boolean>())
     private val closedPopups = Collections.newSetFromMap(WeakHashMap<WebView, Boolean>())
     private val blockedHostsByTab = ConcurrentHashMap<String, MutableSet<String>>()
+
+    /**
+     * r390: the dark-mode bridge of each live tab, so a settings change can forget the verdict it was holding.
+     * Without that, a page whose last verdict was "unproven" would keep the WebView darkening off after dark mode
+     * was switched back on, because the bridge would see the same verdict and skip the work.
+     */
+    private val darkModeBridges = ConcurrentHashMap<String, DarkModeBridge>()
     val sessionIsolationManager = SessionIsolationManager(appContext)
 
     /**
@@ -150,6 +213,12 @@ class WebViewPool(
      * site is excluded and behaviour is exactly as before.
      */
     var darkSiteOverrides: DarkSiteOverrides? = null
+
+    /**
+     * r350: the per-site stylesheet and script for a URL, or null when this host has none. Null until the app
+     * wires storage, so an app that never sets it injects nothing - which is the default the feature ships in.
+     */
+    var siteScriptProvider: ((String) -> com.multiai.browser.data.settings.SiteScript?)? = null
 
     /** Dark mode for this URL: the setting, minus the sites the user excluded. */
     private fun darkModeEnabledFor(url: String?): Boolean =
@@ -185,14 +254,49 @@ class WebViewPool(
     fun setSummarizingTabs(tabIds: Set<String>) {
         summarizingTabIds.clear()
         summarizingTabIds.addAll(tabIds.filter { it.isNotBlank() })
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            (activeSlotId ?: lruOrder.lastOrNull())?.let { syncTabVisibilityAndLifecycle(it) }
+        }
     }
 
     fun isTabBusySummarizing(tabId: String): Boolean = summarizingTabIds.contains(tabId)
 
+    fun getTabUrl(tabId: String): String? = instances[tabId]?.url ?: tabLastKnownUrls[tabId]
+
+    fun findInPage(tabId: String, query: String, onMatches: (activeIndex: Int, total: Int) -> Unit) {
+        val wv = instances[tabId] ?: return
+        wv.post {
+            wv.setFindListener { activeMatchOrdinal, numberOfMatches, isDoneCounting ->
+                if (isDoneCounting) {
+                    onMatches(activeMatchOrdinal, numberOfMatches)
+                }
+            }
+            if (query.isBlank()) {
+                wv.clearMatches()
+                onMatches(0, 0)
+            } else {
+                wv.findAllAsync(query)
+            }
+        }
+    }
+
+    fun findNextInPage(tabId: String, forward: Boolean) {
+        instances[tabId]?.let { wv -> wv.post { wv.findNext(forward) } }
+    }
+
+    fun clearFindInPage(tabId: String) {
+        instances[tabId]?.let { wv ->
+            wv.post {
+                wv.setFindListener(null)
+                wv.clearMatches()
+            }
+        }
+    }
+
     suspend fun getOrCreateAsync(
         tabId: String,
-        preset: AiPreset,
-        initialUrl: String = preset.homeUrl,
+        provider: ProviderEntry,
+        initialUrl: String = provider.url,
         isDesktopMode: Boolean = false,
         switchCookieIsolation: Boolean = true,
         protectedTabId: String? = null
@@ -204,12 +308,12 @@ class WebViewPool(
         if (switchCookieIsolation) {
             activateSlotIsolationAsync(
                 targetTabId = tabId,
-                targetPreset = preset,
+                targetProvider = provider,
                 updateActiveSlot = (protectedTabId == null),
                 protectedTabId = protectedTabId
             )
         }
-        tabPresets[tabId] = preset
+        tabProviders[tabId] = provider
         tabDesktopModes[tabId] = isDesktopMode
         if (initialUrl.isNotBlank()) {
             tabLastKnownUrls.putIfAbsent(tabId, initialUrl)
@@ -232,7 +336,7 @@ class WebViewPool(
 
         val created = createConfiguredWebView(
             tabId = tabId,
-            preset = preset,
+            provider = provider,
             initialUrl = initialUrl,
             isDesktopMode = isDesktopMode
         )
@@ -253,8 +357,9 @@ class WebViewPool(
      * Flushes cookies when switching away from a tab to prevent mid-session cookie loss.
      */
     fun syncTabVisibilityAndLifecycle(activeTabId: String) {
+        val busySnapshot = summarizingTabIds.toSet()
         instances.forEach { (tabId, webView) ->
-            if (tabId == activeTabId) {
+            if (shouldKeepWebViewActive(tabId, activeTabId, busySnapshot)) {
                 val wasPaused = pausedTabIds.remove(tabId)
                 if (wasPaused) {
                     webView.resumeTimers()
@@ -304,15 +409,15 @@ class WebViewPool(
         victims.forEach { victimId ->
             val victimView = instances.remove(victimId)
             lruOrder.remove(victimId)
-            val victimPreset = tabPresets[victimId]
+            val victimProvider = tabProviders[victimId]
             val savedUrl = victimView?.url?.takeIf { it.isNotBlank() }
                 ?: tabLastKnownUrls[victimId]
-                ?: victimPreset?.homeUrl.orEmpty()
+                ?: victimProvider?.url.orEmpty()
             if (savedUrl.isNotBlank()) {
                 tabLastKnownUrls[victimId] = savedUrl
             }
-            if (victimPreset != null) {
-                val victimDomains = SessionIsolationManager.domainsForPreset(victimPreset.homeUrl)
+            if (victimProvider != null) {
+                val victimDomains = SessionIsolationManager.domainsForPreset(victimProvider.url)
                 val owner = sessionIsolationManager.getProviderCookieOwner(victimDomains)
                 if (SessionIsolationManager.maySnapshotSlotCookies(victimId, owner)) {
                     sessionIsolationManager.snapshotSlotCookies(
@@ -338,17 +443,17 @@ class WebViewPool(
         val cap = maxActiveWebViews.coerceAtLeast(1)
         while (instances.size > cap) {
             val victimId = lruOrder.firstOrNull { id ->
-                id != activeSlotId
+                id != activeSlotId && id !in summarizingTabIds
             } ?: break
             val victimView = instances.remove(victimId)
             lruOrder.remove(victimId)
-            val victimPreset = tabPresets[victimId]
+            val victimProvider = tabProviders[victimId]
             val savedUrl = victimView?.url?.takeIf { it.isNotBlank() }
                 ?: tabLastKnownUrls[victimId]
-                ?: victimPreset?.homeUrl.orEmpty()
+                ?: victimProvider?.url.orEmpty()
             if (savedUrl.isNotBlank()) tabLastKnownUrls[victimId] = savedUrl
-            if (victimPreset != null) {
-                val victimDomains = SessionIsolationManager.domainsForPreset(victimPreset.homeUrl)
+            if (victimProvider != null) {
+                val victimDomains = SessionIsolationManager.domainsForPreset(victimProvider.url)
                 val owner = sessionIsolationManager.getProviderCookieOwner(victimDomains)
                 if (SessionIsolationManager.maySnapshotSlotCookies(victimId, owner)) {
                     sessionIsolationManager.snapshotSlotCookies(victimId, victimDomains)
@@ -364,22 +469,22 @@ class WebViewPool(
         val cap = maxActiveWebViews.coerceAtLeast(1)
         while (instances.size >= cap) {
             val victimId = lruOrder.firstOrNull { id ->
-                id != incomingTabId && id != protectedTabId
+                id != incomingTabId && id != protectedTabId && id !in summarizingTabIds
             } ?: break
 
             val victimView = instances.remove(victimId)
             lruOrder.remove(victimId)
 
-            val victimPreset = tabPresets[victimId]
+            val victimProvider = tabProviders[victimId]
             val savedUrl = victimView?.url?.takeIf { it.isNotBlank() }
                 ?: tabLastKnownUrls[victimId]
-                ?: victimPreset?.homeUrl.orEmpty()
+                ?: victimProvider?.url.orEmpty()
             if (savedUrl.isNotBlank()) {
                 tabLastKnownUrls[victimId] = savedUrl
             }
 
-            if (victimPreset != null) {
-                val victimDomains = SessionIsolationManager.domainsForPreset(victimPreset.homeUrl)
+            if (victimProvider != null) {
+                val victimDomains = SessionIsolationManager.domainsForPreset(victimProvider.url)
                 val owner = sessionIsolationManager.getProviderCookieOwner(victimDomains)
                 if (SessionIsolationManager.maySnapshotSlotCookies(victimId, owner)) {
                     sessionIsolationManager.snapshotSlotCookies(
@@ -403,9 +508,15 @@ class WebViewPool(
         isolatedProfileTabs.remove(tabId)
         pausedTabIds.remove(tabId)
         pendingWebStorageRestoreTabs.remove(tabId)
+        // r257: drop the document-start handler with the tab. A destroyed WebView needs nothing, but a
+        // handler left in the map pointing at a dead tab is the kind of thing that later reads as "works on
+        // new tabs, silently stops on old ones".
+        DocumentStartInjection.remove(documentStartHandlers.remove(tabId))
         webView.removeJavascriptInterface(QuotaDetectorBridge.BRIDGE_NAME)
         webView.removeJavascriptInterface(BLOB_BRIDGE_NAME)
         webView.removeJavascriptInterface(DRAFT_BRIDGE_NAME)
+        webView.removeJavascriptInterface(ForcedDarkPages.BRIDGE_NAME)
+        darkModeBridges.remove(tabId)
         teardownStandaloneWebView(webView)
     }
 
@@ -426,15 +537,15 @@ class WebViewPool(
 
     suspend fun activateSlotIsolationAsync(
         targetTabId: String,
-        targetPreset: AiPreset,
+        targetProvider: ProviderEntry,
         updateActiveSlot: Boolean = true,
         protectedTabId: String? = null
     ) {
         val prevId = activeSlotId ?: protectedTabId
-        val prevPreset = prevId?.let { tabPresets[it] }
-        val prevDomains = prevPreset?.let { SessionIsolationManager.domainsForPreset(it.homeUrl) }
+        val prevProvider = prevId?.let { tabProviders[it] }
+        val prevDomains = prevProvider?.let { SessionIsolationManager.domainsForPreset(it.url) }
             ?: emptyList()
-        val nextDomains = SessionIsolationManager.domainsForPreset(targetPreset.homeUrl)
+        val nextDomains = SessionIsolationManager.domainsForPreset(targetProvider.url)
         val prevProviderOwnerId = sessionIsolationManager.getProviderCookieOwner(nextDomains)
         val swapPlan = SessionIsolationManager.computeCookieSwapPlan(
             previousTabId = prevId,
@@ -526,7 +637,80 @@ class WebViewPool(
             loadWithOverviewMode = true
         }
         configureCookies(webView)
+        // r394: the agent string is half of it. The layout viewport is the other half, and without it a responsive
+        // page keeps its phone layout whatever the agent says - which is what he reported. The override is a
+        // document-start script, so it has to be in place before the reload below, not after it.
+        val provider = tabProviders[tabId]
+        if (desktopMode) {
+            val installed = provider != null && installDesktopViewport(webView, tabId, provider)
+            if (installed) {
+                desktopVerifyPending.add(tabId)
+            } else {
+                // Not installed: the toggle must not claim a desktop page it cannot produce. The listener says so
+                // once the load it was waiting for is not going to happen.
+                listener.onDesktopLayoutChecked(
+                    tabId,
+                    DesktopViewport.Verdict.StillMobile(
+                        width = 0,
+                        overrideRan = false
+                    )
+                )
+            }
+        } else {
+            // Mobile mode is exactly what it was: no override, no probe, the agent string restored.
+            DocumentStartInjection.remove(desktopViewportHandlers.remove(tabId))
+            desktopVerifyPending.remove(tabId)
+            DiagnosticRecorder.logSync(TAG_DESKTOP, "tab=" + tabId + " viewport-removed")
+        }
         webView.reload()
+    }
+
+    /**
+     * r274: the reading size, for the pages that are already open and the ones that are not yet.
+     *
+     * `textZoom` is the WebView's own percentage, not a CSS injection: it survives the page's own layout and it is
+     * what the page's text actually reflows at.
+     */
+    fun setTextZoomPercent(percent: Int) {
+        val clamped = percent.coerceIn(MIN_TEXT_ZOOM_PERCENT, MAX_TEXT_ZOOM_PERCENT)
+        if (clamped == textZoomPercent) return
+        textZoomPercent = clamped
+        instances.values.forEach { webView ->
+            runCatching { webView.settings.textZoom = clamped }
+        }
+    }
+
+    fun currentTextZoomPercent(): Int = textZoomPercent
+
+    /**
+     * r274: the keep-alive cap. Lowering it trims the pool now, oldest first, through the same path a new tab
+     * already uses, so a tab that leaves the pool keeps its cookies and its saved URL exactly as it does today.
+     */
+    fun setMaxActiveWebViews(limit: Int) {
+        val next = limit.coerceIn(MIN_ACTIVE_WEBVIEWS, MAX_ACTIVE_WEBVIEWS_LIMIT)
+        if (next == maxActiveWebViews) return
+        maxActiveWebViews = next
+        trimPoolToLimit()
+    }
+
+    fun currentMaxActiveWebViews(): Int = maxActiveWebViews
+
+    /**
+     * r274: every site's data in one action, for Settings' "Clear all cache".
+     *
+     * It clears what a browser's clear-cache means: cookies, local storage, the HTTP cache and the form database.
+     * It does not touch the tabs, the session or the saved briefs - those are the user's work, not cache.
+     */
+    fun clearAllSiteData(onDone: (Boolean) -> Unit) {
+        var ok = true
+        runCatching {
+            CookieManager.getInstance().removeAllCookies(null)
+            CookieManager.getInstance().flush()
+            WebStorage.getInstance().deleteAllData()
+            appContext.cacheDir?.deleteRecursively()
+        }.onFailure { ok = false }
+        runCatching { instances.values.forEach { it.clearCache(true) } }.onFailure { ok = false }
+        onDone(ok)
     }
 
     fun setDarkModeForWebsites(enabled: Boolean) {
@@ -538,8 +722,11 @@ class WebViewPool(
     }
 
     fun syncDarkModeSettings() {
-        instances.values.forEach { webView ->
+        instances.entries.forEach { (tabId, webView) ->
             webView.post {
+                // r390: the settings are being applied from outside, so whatever verdict the page reported is no
+                // longer what is on screen; the bridge must apply the next one even if it is the same word.
+                darkModeBridges[tabId]?.forget()
                 // r187: per page, not one decision for every WebView. This runs on every onResume, so applying the
                 // global flag here re-darkened a site the user had excluded, every time they came back to the app.
                 val forThisPage = darkModeEnabledFor(webView.url)
@@ -550,8 +737,16 @@ class WebViewPool(
     }
 
     private fun applyDarkModeSettings(webView: WebView, enabled: Boolean) {
-        val mechanisms = DarkModeStrategy.forEnabled(enabled)
-        webView.setBackgroundColor(if (enabled) DARK_SURFACE_COLOR else Color.WHITE)
+        applyDarkMechanisms(webView, DarkModeStrategy.forEnabled(enabled))
+    }
+
+    /**
+     * r390: the mechanisms themselves, so the filter's per-page verdict can switch them without a second copy of
+     * this ladder. The two are never both on: [DarkModeMechanisms.isConsistent] is asserted by the caller.
+     */
+    private fun applyDarkMechanisms(webView: WebView, mechanisms: DarkModeMechanisms) {
+        val dark = mechanisms.webViewForceDark || mechanisms.cssFilter
+        webView.setBackgroundColor(if (dark) DARK_SURFACE_COLOR else Color.WHITE)
         // r167: the WebView's own darkening stays off. It repaints a light page dark without changing the
         // computed styles, so the injected filter would then measure "white", invert an already-dark page and
         // hand the user a light page in dark mode. See DarkModeStrategy.
@@ -636,13 +831,13 @@ class WebViewPool(
         instances[tabId]?.stopLoading()
     }
 
-    suspend fun loadHome(tabId: String, preset: AiPreset) {
+    suspend fun loadHome(tabId: String, provider: ProviderEntry) {
         val isDesktop = tabDesktopModes[tabId] ?: false
-        tabLastKnownUrls[tabId] = preset.homeUrl
-        val wv = getOrCreateAsync(tabId, preset, preset.homeUrl, isDesktop)
-        wv.settings.userAgentString = resolveUserAgentForUrl(appContext, preset.homeUrl, isDesktop)
+        tabLastKnownUrls[tabId] = provider.url
+        val wv = getOrCreateAsync(tabId, provider, provider.url, isDesktop)
+        wv.settings.userAgentString = resolveUserAgentForUrl(appContext, provider.url, isDesktop)
         configureCookies(wv)
-        wv.loadUrl(preset.homeUrl)
+        wv.loadUrl(provider.url)
     }
 
     fun loadUrl(tabId: String, url: String) {
@@ -660,12 +855,12 @@ class WebViewPool(
      * the same account elsewhere in the app, which is the behaviour he asked for.
      */
     suspend fun clearTabSiteData(tabId: String): TabSiteDataClearResult {
-        val preset = tabPresets[tabId]
+        val provider = tabProviders[tabId]
         val recorded = runCatching { tabVisitedSitesRepository.getVisitedSites(tabId) }
             .getOrDefault(emptySet())
         val domains = linkedSetOf<String>().apply {
             addAll(recorded)
-            preset?.let { addAll(SessionIsolationManager.domainsForPreset(it.homeUrl)) }
+            provider?.let { addAll(SessionIsolationManager.domainsForPreset(it.url)) }
         }
         // The platform call deletes at the registrable-domain level: passing gemini.google.com
         // deletes everything for google.com, which would sign the user out of Google in every
@@ -751,7 +946,7 @@ class WebViewPool(
             runCatching { tabVisitedSitesRepository.clearTab(tabId) }
         }
         blockedHostsByTab.remove(tabId)
-        tabPresets.remove(tabId)
+        tabProviders.remove(tabId)
         tabDesktopModes.remove(tabId)
         tabLastKnownUrls.remove(tabId)
         lruOrder.remove(tabId)
@@ -839,7 +1034,7 @@ class WebViewPool(
 
     fun onHostPause() {
         activeSlotId?.let { slotId ->
-            val domains = tabPresets[slotId]?.let { SessionIsolationManager.domainsForPreset(it.homeUrl) }
+            val domains = tabProviders[slotId]?.let { SessionIsolationManager.domainsForPreset(it.url) }
                 ?: emptyList()
             val cookieOwner = sessionIsolationManager.getProviderCookieOwner(domains)
             if (domains.isNotEmpty() &&
@@ -869,7 +1064,7 @@ class WebViewPool(
         instances.clear()
         lruOrder.clear()
         pausedTabIds.clear()
-        tabPresets.clear()
+        tabProviders.clear()
         tabDesktopModes.clear()
         tabLastKnownUrls.clear()
         blockedHostsByTab.clear()
@@ -919,10 +1114,131 @@ class WebViewPool(
         return UserAgentSanitizer.toChromeMobileUserAgent(rawUa)
     }
 
+    /** r257: one document-start handler per live tab, removed when the tab goes. */
+    private val documentStartHandlers = ConcurrentHashMap<String, ScriptHandler>()
+
+    /**
+     * r257: install the document-start script for one WebView, or say why not.
+     *
+     * One line per outcome in the diagnostic recorder, so a device log answers "did it install, for which
+     * origins, and if not, why" without a rebuild. The unsupported case is also surfaced to the user once per
+     * process, because a switch that is on while the mechanism cannot run is the dead switch this round must
+     * not ship.
+     */
+    private fun installDocumentStart(webView: WebView, tabId: String, provider: ProviderEntry) {
+        val decision = DocumentStartInjection.decide(
+            switchOn = listener.isDocumentStartEnabled(),
+            featureSupported = DocumentStartInjection.isSupported(),
+            hosts = DocumentStartInjection.hostsOf(listOf(provider.url, provider.freshUrl))
+        )
+        when (decision) {
+            is DocumentStartInjection.Decision.SwitchOff -> Unit
+            is DocumentStartInjection.Decision.Unsupported -> {
+                DiagnosticRecorder.logSync(DocumentStartInjection.TAG, "tab=" + tabId + " unsupported=true")
+                if (DocumentStartInjection.shouldSayUnsupportedOnce()) {
+                    listener.onDocumentStartUnavailable(decision.reason)
+                }
+            }
+            is DocumentStartInjection.Decision.NoOrigins -> {
+                DiagnosticRecorder.logSync(
+                    DocumentStartInjection.TAG,
+                    "tab=" + tabId + " skipped=no-origins hosts=" + decision.hosts.joinToString(",")
+                )
+            }
+            is DocumentStartInjection.Decision.Install -> {
+                val handler = DocumentStartInjection.install(webView, decision.origins)
+                if (handler == null) {
+                    DiagnosticRecorder.logSync(
+                        DocumentStartInjection.TAG,
+                        "tab=" + tabId + " install-refused origins=" + decision.origins.joinToString(",")
+                    )
+                    if (DocumentStartInjection.shouldSayUnsupportedOnce()) {
+                        listener.onDocumentStartUnavailable(DocumentStartInjection.unsupportedReason())
+                    }
+                } else {
+                    documentStartHandlers[tabId] = handler
+                    DiagnosticRecorder.logSync(
+                        DocumentStartInjection.TAG,
+                        "tab=" + tabId + " installed origins=" + decision.origins.joinToString(",")
+                    )
+                }
+            }
+        }
+    }
+
+    /** r394: one desktop-viewport handler per live tab, removed when the tab goes or desktop mode goes off. */
+    private val desktopViewportHandlers = ConcurrentHashMap<String, ScriptHandler>()
+
+    /** r394: tabs whose next page load has to be checked for a desktop layout. */
+    private val desktopVerifyPending = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * r394: puts the desktop layout override in place for one WebView, or says why it could not.
+     *
+     * The user agent alone is not desktop mode: a responsive page lays out from the layout viewport, and a phone
+     * viewport keeps it a phone layout. The override is a document-start script, so it lands before the page's own
+     * scripts measure anything, and it has to be installed before the reload that follows the toggle.
+     *
+     * Returns false when the platform will not take it, in which case desktop mode must not be claimed.
+     */
+    private fun installDesktopViewport(webView: WebView, tabId: String, provider: ProviderEntry): Boolean {
+        val decision = DocumentStartInjection.decide(
+            switchOn = true,
+            featureSupported = DocumentStartInjection.isSupported(),
+            hosts = DocumentStartInjection.hostsOf(listOf(provider.url, provider.freshUrl))
+        )
+        when (decision) {
+            is DocumentStartInjection.Decision.Install -> {
+                DocumentStartInjection.remove(desktopViewportHandlers.remove(tabId))
+                val handler = DocumentStartInjection.install(webView, decision.origins, DesktopViewport.script())
+                if (handler != null) {
+                    desktopViewportHandlers[tabId] = handler
+                    DiagnosticRecorder.logSync(
+                        TAG_DESKTOP,
+                        "tab=" + tabId + " viewport-installed origins=" + decision.origins.joinToString(",")
+                    )
+                    return true
+                }
+                DiagnosticRecorder.logSync(TAG_DESKTOP, "tab=" + tabId + " viewport-install-refused")
+                return false
+            }
+            is DocumentStartInjection.Decision.Unsupported -> {
+                DiagnosticRecorder.logSync(
+                    TAG_DESKTOP,
+                    "tab=" + tabId + " viewport-unsupported reason=" + decision.reason
+                )
+                return false
+            }
+            is DocumentStartInjection.Decision.NoOrigins -> {
+                DiagnosticRecorder.logSync(
+                    TAG_DESKTOP,
+                    "tab=" + tabId + " viewport-skipped-no-origins hosts=" + decision.hosts.joinToString(",")
+                )
+                return false
+            }
+            is DocumentStartInjection.Decision.SwitchOff -> return false
+        }
+    }
+
+    /** r394: reads the page's own layout width back, and hands the verdict to the listener. */
+    private fun verifyDesktopLayout(webView: WebView, tabId: String) {
+        runCatching {
+            webView.evaluateJavascript(DesktopViewport.probeScript()) { raw ->
+                if (destroyedTabIds.contains(tabId)) return@evaluateJavascript
+                val verdict = DesktopViewport.verdictFrom(raw)
+                DiagnosticRecorder.logSync(TAG_DESKTOP, "tab=" + tabId + " layout=" + verdict)
+                listener.onDesktopLayoutChecked(tabId, verdict)
+            }
+        }.onFailure {
+            DiagnosticRecorder.logSync(TAG_DESKTOP, "tab=" + tabId + " probe-failed " + it.message)
+            listener.onDesktopLayoutChecked(tabId, DesktopViewport.Verdict.Unknown("the probe could not run"))
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
     private fun createConfiguredWebView(
         tabId: String,
-        preset: AiPreset,
+        provider: ProviderEntry,
         initialUrl: String,
         isDesktopMode: Boolean
     ): WebView {
@@ -938,7 +1254,7 @@ class WebViewPool(
         // every added slot gets its own cookie store, storage and cache.
         val profileName = accountProfiles.profileNameForTab(
             tabId,
-            sessionIsolationManager.buildPartitionKey(tabId, preset.id)
+            sessionIsolationManager.buildPartitionKey(tabId, provider.id)
         )
         val profileBound = accountProfiles.bindProfile(webView, profileName)
         if (profileBound) {
@@ -971,8 +1287,25 @@ class WebViewPool(
         webView.addJavascriptInterface(slotQuotaBridge, QuotaDetectorBridge.BRIDGE_NAME)
         webView.addJavascriptInterface(BlobDownloadBridge(), BLOB_BRIDGE_NAME)
         webView.addJavascriptInterface(DraftBackupBridge(tabId), DRAFT_BRIDGE_NAME)
+        // r390: the filter reports what it decided about this page, and a page it cannot prove light is handed to
+        // the WebView's own darkening instead of being left white.
+        val darkBridge = DarkModeBridge(tabId, webView)
+        darkModeBridges[tabId] = darkBridge
+        webView.addJavascriptInterface(darkBridge, ForcedDarkPages.BRIDGE_NAME)
         attachDownloadListener(webView)
-        attachClients(webView, tabId, preset)
+        attachClients(webView, tabId, provider)
+
+        // r257: document-start has to be installed before the first load, because the platform applies it to
+        // navigations after the call. Per WebView, not per app: the pool destroys and recreates tabs, and a
+        // handler installed once at startup would silently stop applying to the third tab.
+        installDocumentStart(webView, tabId, provider)
+        // r394: a tab that is already in desktop mode keeps it across a WebView that had to be recreated, and the
+        // override has to be installed before this load for the same reason as above.
+        if (tabDesktopModes[tabId] == true) {
+            if (installDesktopViewport(webView, tabId, provider)) {
+                desktopVerifyPending.add(tabId)
+            }
+        }
 
         webView.loadUrl(initialUrl)
         return webView
@@ -1006,6 +1339,8 @@ class WebViewPool(
             setSupportZoom(true)
             builtInZoomControls = true
             displayZoomControls = false
+            // r274: the reading size from Settings, applied at creation so a new tab opens at it.
+            textZoom = textZoomPercent
             // Viewport: load in overview mode so the page fits width on first load,
             // then allow the user to zoom in. useWideViewPort ensures the meta-viewport
             // tag is honoured so AI chat UIs render at their intended mobile layout.
@@ -1092,8 +1427,16 @@ class WebViewPool(
         fileName: String,
         cookies: String?
     ) {
+        val dm = appContext.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
+        if (dm == null) {
+            listener.onFileDownloaded(
+                fileName,
+                FileDownloadOutcome.FAILED,
+                "this device has no download service"
+            )
+            return
+        }
         try {
-            val dm = appContext.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager ?: return
             val request = DownloadManager.Request(Uri.parse(url)).apply {
                 if (!mimetype.isNullOrBlank()) setMimeType(mimetype)
                 if (!cookies.isNullOrBlank()) addRequestHeader("Cookie", cookies)
@@ -1104,27 +1447,69 @@ class WebViewPool(
                 setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
             }
             dm.enqueue(request)
-            listener.onFileDownloaded(fileName)
-        } catch (_: Exception) {
-            listener.onFileDownloaded(fileName)
+            // r390: the enqueue is the whole truth at this point: the transfer has been accepted and has not
+            // happened. The old code said "Saved" here, and said it again from the catch below.
+            listener.onFileDownloaded(fileName, FileDownloadOutcome.STARTED)
+        } catch (error: Exception) {
+            listener.onFileDownloaded(
+                fileName,
+                FileDownloadOutcome.FAILED,
+                error.localizedMessage ?: "the download could not be started"
+            )
+        }
+    }
+
+    /**
+     * r390: one place decides what the app may say about a file it just wrote, so no caller can claim a Downloads
+     * copy that [TranscriptExporter] did not make.
+     */
+    private fun reportExportOutcome(exported: com.multiai.browser.data.export.ExportResult?, fallbackName: String) {
+        if (exported == null) {
+            listener.onFileDownloaded(fallbackName, FileDownloadOutcome.FAILED, "the file could not be written")
+            return
+        }
+        if (exported.publicDownloadUri != null) {
+            listener.onFileDownloaded(exported.fileName, FileDownloadOutcome.SAVED_TO_DOWNLOADS)
+        } else {
+            listener.onFileDownloaded(exported.fileName, FileDownloadOutcome.SAVED_INSIDE_APP_ONLY)
         }
     }
 
     private fun saveDataUrlToDownloads(dataUrl: String, fallbackName: String, fallbackMime: String?) {
         val commaIndex = dataUrl.indexOf(',')
-        if (commaIndex <= 0) return
+        if (commaIndex <= 0) {
+            listener.onFileDownloaded(
+                fallbackName,
+                FileDownloadOutcome.FAILED,
+                "the page's data link was not readable"
+            )
+            return
+        }
         val header = dataUrl.substring(5, commaIndex)
         val body = dataUrl.substring(commaIndex + 1)
         val isBase64 = header.contains(";base64", ignoreCase = true)
         val mime = header.substringBefore(';').ifBlank { fallbackMime ?: "application/octet-stream" }
-        val bytes = try {
-            if (isBase64) Base64.decode(body, Base64.DEFAULT)
-            else Uri.decode(body).toByteArray(Charsets.UTF_8)
-        } catch (_: Exception) {
-            return
+        // r390: this is called from DownloadListener, which runs on the UI thread, and a data: URL can be
+        // megabytes. The decode and the write go to the IO scope and the answer comes back on the main thread.
+        ioScope.launch {
+            val bytes = try {
+                if (isBase64) Base64.decode(body, Base64.DEFAULT)
+                else Uri.decode(body).toByteArray(Charsets.UTF_8)
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) {
+                    listener.onFileDownloaded(
+                        fallbackName,
+                        FileDownloadOutcome.FAILED,
+                        "its contents could not be decoded"
+                    )
+                }
+                return@launch
+            }
+            val exported = runCatching {
+                transcriptExporter.exportBinaryDownload(fallbackName, mime, bytes)
+            }.getOrNull()
+            withContext(Dispatchers.Main) { reportExportOutcome(exported, fallbackName) }
         }
-        val exported = transcriptExporter.exportBinaryDownload(fallbackName, mime, bytes)
-        listener.onFileDownloaded(exported.fileName)
     }
 
     private inner class DraftBackupBridge(private val tabId: String) {
@@ -1148,11 +1533,86 @@ class WebViewPool(
                 val clean = base64Payload.substringAfter("base64,", base64Payload)
                 Base64.decode(clean, Base64.DEFAULT)
             } catch (_: Exception) {
+                mainHandler.post {
+                    listener.onFileDownloaded(
+                        fileName,
+                        FileDownloadOutcome.FAILED,
+                        "the page's file data was not readable"
+                    )
+                }
                 return
             }
-            val exported = transcriptExporter.exportBinaryDownload(fileName, mimeType, bytes)
+            // r390: an exception from here would cross the JavascriptInterface, so a failed write is reported
+            // instead of thrown.
+            val exported = runCatching {
+                transcriptExporter.exportBinaryDownload(fileName, mimeType, bytes)
+            }.getOrNull()
             mainHandler.post {
-                listener.onFileDownloaded(exported.fileName)
+                reportExportOutcome(exported, fileName)
+            }
+        }
+
+        /** r390: the in-page fetch of a blob: URL failed, so nothing was handed over to save. */
+        @JavascriptInterface
+        fun onBlobFailed(fileName: String) {
+            mainHandler.post {
+                listener.onFileDownloaded(
+                    fileName,
+                    FileDownloadOutcome.FAILED,
+                    "the page did not hand over the file"
+                )
+            }
+        }
+    }
+
+    /**
+     * r390: the filter's verdict about one page, and the mechanism that follows from it.
+     *
+     * The filter cannot be the only mechanism, because it is a guess about someone else's page and it now
+     * declines to guess when it cannot measure. A page it declines is handed to the WebView's own darkening
+     * here, so the two rules hold at once: nothing is inverted without evidence, and no page is left white in a
+     * dark app.
+     *
+     * The work is done only when the mechanisms actually change. A mutation observer on a live page reports the
+     * same verdict many times a minute, and setting the same WebView flags over and over is how a repaint storm
+     * starts.
+     */
+    private inner class DarkModeBridge(
+        private val tabId: String,
+        private val webView: WebView
+    ) {
+        private val mainHandler = Handler(Looper.getMainLooper())
+
+        /** What is on the screen for this page, so a repeated report costs nothing. */
+        private var applied: DarkModeMechanisms? = null
+
+        /** Called when something else has just applied the settings, so the next report must not be skipped. */
+        fun forget() {
+            applied = null
+        }
+
+        @JavascriptInterface
+        fun onDarkVerdict(verdict: String, reason: String) {
+            val parsed = DarkPageVerdict.fromWire(verdict) ?: return
+            mainHandler.post {
+                // The tab may have been evicted between the page deciding and this running.
+                if (instances[tabId] !== webView) return@post
+                val mechanisms = DarkModeStrategy.forPage(darkModeEnabledFor(webView.url), parsed)
+                if (!mechanisms.isConsistent) {
+                    DiagnosticRecorder.logSync(
+                        "DARK_MODE",
+                        "tab=" + tabId + " refused a pair that would fight over the same pixels"
+                    )
+                    return@post
+                }
+                if (mechanisms == applied) return@post
+                applied = mechanisms
+                applyDarkMechanisms(webView, mechanisms)
+                DiagnosticRecorder.logSync(
+                    "DARK_MODE",
+                    "tab=" + tabId + " verdict=" + parsed.name.lowercase() + " (" + reason + ") filter=" +
+                        mechanisms.cssFilter + " webViewDarkening=" + mechanisms.webViewForceDark
+                )
             }
         }
     }
@@ -1171,14 +1631,14 @@ class WebViewPool(
 
     private fun isProviderOriginForTab(tabId: String, origin: Uri?): Boolean {
         val originUrl = origin?.toString() ?: return false
-        val preset = tabPresets[tabId] ?: return false
-        val profile = scraperConfigRepository.getProfile(preset.id)
+        val provider = tabProviders[tabId] ?: return false
+        val profile = scraperConfigRepository.getProfile(provider.id)
         return profile.hostPatterns.any { pattern ->
             ScraperConfigRepository.matchesHostPattern(originUrl, pattern)
         }
     }
 
-    private fun attachClients(webView: WebView, tabId: String, preset: AiPreset) {
+    private fun attachClients(webView: WebView, tabId: String, provider: ProviderEntry) {
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(
                 view: WebView?,
@@ -1331,7 +1791,7 @@ class WebViewPool(
                 val failingUrl = error?.url
                     ?: view?.url
                     ?: tabLastKnownUrls[tabId]
-                    ?: preset.homeUrl
+                    ?: provider.url
                 listener.onMainFrameError(
                     tabId = tabId,
                     failingUrl = failingUrl,
@@ -1392,7 +1852,7 @@ class WebViewPool(
                     val failingUrl = request.url?.toString()
                         ?: view?.url
                         ?: tabLastKnownUrls[tabId]
-                        ?: preset.homeUrl
+                        ?: provider.url
                     listener.onMainFrameError(
                         tabId = tabId,
                         failingUrl = failingUrl,
@@ -1426,7 +1886,7 @@ class WebViewPool(
                 if (resolvedUrl.isNotBlank()) {
                     tabLastKnownUrls[tabId] = resolvedUrl
                 }
-                val presetDomains = SessionIsolationManager.domainsForPreset(preset.homeUrl)
+                val presetDomains = SessionIsolationManager.domainsForPreset(provider.url)
                 val currentProviderOwner = sessionIsolationManager.getProviderCookieOwner(presetDomains)
                 if (SessionIsolationManager.maySnapshotSlotCookies(tabId, currentProviderOwner)) {
                     applyPendingWebStorageRestore(tabId, wv, resolvedUrl)
@@ -1449,6 +1909,12 @@ class WebViewPool(
                 // Re-assert third-party cookies for this page; the flush itself is left to the
                 // real transitions so a page load does not rewrite the cookie store to disk.
                 configureCookies(wv)
+
+                // r394: a desktop-mode load is asked how wide it laid out. This is the only place the answer exists,
+                // and it is the page's own number, not ours.
+                if (desktopVerifyPending.remove(tabId)) {
+                    verifyDesktopLayout(wv, tabId)
+                }
                 
                 listener.onTabUpdated(
                     tabId = tabId,
@@ -1461,7 +1927,7 @@ class WebViewPool(
                 )
 
                 val profile = scraperConfigRepository.getProfile(
-                    providerId = preset.id,
+                    providerId = provider.id,
                     currentUrl = resolvedUrl
                 )
                 val observerScript = QuotaDetectorBridge.buildObserverScript(profile)
@@ -1469,6 +1935,12 @@ class WebViewPool(
                 // script installs it when an extraction starts and it is removed when it ends, so a
                 // page that is only being read or scrolled is left alone.
                 wv.evaluateJavascript(buildDarkModeInjectionScript(darkModeEnabledFor(url)), null)
+                // r350: the site's own stylesheet and script, after the page has loaded and only when this host
+                // has an entry that is turned on. A page with no entry is not touched at all.
+                val siteScript = runCatching { siteScriptProvider?.invoke(resolvedUrl) }.getOrNull()
+                if (siteScript != null && SiteScriptInjection.hasAnything(siteScript)) {
+                    wv.evaluateJavascript(SiteScriptInjection.buildScript(siteScript), null)
+                }
                 wv.evaluateJavascript(observerScript, null)
                 wv.evaluateJavascript(KEYBOARD_FOCUS_SCROLL_SCRIPT, null)
                 wv.evaluateJavascript(buildDraftGuardianScript(tabId), null)
@@ -1555,7 +2027,7 @@ class WebViewPool(
                 resultMsg: Message?
             ): Boolean {
                 val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
-                val popupWebView = createPopupWebView(tabId, preset)
+                val popupWebView = createPopupWebView(tabId, provider)
                 transport.webView = popupWebView
                 resultMsg.sendToTarget()
                 listener.onOpenOAuthPopup(popupWebView)
@@ -1571,7 +2043,7 @@ class WebViewPool(
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun createPopupWebView(tabId: String, preset: AiPreset): WebView {
+    private fun createPopupWebView(tabId: String, provider: ProviderEntry): WebView {
         val popup = WebView(appContext)
         activePopups.add(popup)
         configureWebSettings(
@@ -1591,7 +2063,7 @@ class WebViewPool(
         // on the popup's own jar, not the process-wide one.
         val popupProfile = accountProfiles.profileNameForTab(
             tabId,
-            sessionIsolationManager.buildPartitionKey(tabId, preset.id)
+            sessionIsolationManager.buildPartitionKey(tabId, provider.id)
         )
         if (accountProfiles.bindProfile(popup, popupProfile)) {
             isolatedProfileTabs.add(tabId)
@@ -1663,7 +2135,7 @@ class WebViewPool(
                 val wv = view ?: return
                 if (closedPopups.contains(wv)) return
                 wv.evaluateJavascript(buildDarkModeInjectionScript(darkModeEnabledFor(url)), null)
-                val presetDomains = SessionIsolationManager.domainsForPreset(preset.homeUrl)
+                val presetDomains = SessionIsolationManager.domainsForPreset(provider.url)
                 val currentProviderOwner = sessionIsolationManager.getProviderCookieOwner(presetDomains)
                 if (SessionIsolationManager.maySnapshotSlotCookies(tabId, currentProviderOwner)) {
                     sessionIsolationManager.snapshotSlotCookies(
@@ -1673,10 +2145,10 @@ class WebViewPool(
                     CookieManager.getInstance().flush()
                 }
 
-                if (isOAuthReturnToProviderDomain(url, preset.homeUrl)) {
+                if (isOAuthReturnToProviderDomain(url, provider.url)) {
                     wv.postDelayed({
                         if (!closedPopups.contains(wv) &&
-                            isOAuthReturnToProviderDomain(wv.url ?: url, preset.homeUrl)
+                            isOAuthReturnToProviderDomain(wv.url ?: url, provider.url)
                         ) {
                             closeOAuthPopupSafely(wv)
                         }
@@ -1719,7 +2191,20 @@ class WebViewPool(
     }
 
     companion object {
+        /** r394: one diagnostic tag for the desktop-viewport lines. */
+        private const val TAG_DESKTOP = "DESKTOP_VIEWPORT"
+
         const val MAX_ACTIVE_WEBVIEWS = 2
+
+        // r274: the two bounds Settings offers. The lower bound is one WebView, because a pool of zero is not a
+        // browser; the upper is where a phone with a 2 GB heap starts losing pages to the system anyway.
+        const val MIN_ACTIVE_WEBVIEWS = 1
+        const val MAX_ACTIVE_WEBVIEWS_LIMIT = 6
+
+        /** r274: the reading sizes the settings row offers, in percent. 100 is the page's own size. */
+        const val MIN_TEXT_ZOOM_PERCENT = 70
+        const val MAX_TEXT_ZOOM_PERCENT = 160
+        const val DEFAULT_TEXT_ZOOM_PERCENT = 100
 
         /**
          * Default ceiling for one evaluateJavascript round trip. Android does not guarantee the
@@ -2105,6 +2590,11 @@ class WebViewPool(
                 """
                     (function() {
                       try {
+                        // r232: apply once per page. This script is re-sent on every resume and every page
+                        // event, and a site whose own script rewrites the theme (Quora does) then fought us
+                        // class by class: dark, light, dark, which is the flicker he reported. Once our
+                        // markers are in place there is nothing left to add, so the second call does nothing.
+                        if (window.__multiaiDarkApplied === true) return;
                         var root = document.documentElement;
                         if (root) {
                           root.classList.add('dark');
@@ -2131,6 +2621,7 @@ class WebViewPool(
                             document.head.appendChild(style);
                           }
                         }
+                        window.__multiaiDarkApplied = true;
                         // The site's own preference keys are deliberately not written. Writing
                         // theme/color-theme/appearance/darkMode changed the user's settings on a
                         // third-party site, several of which sync that value server-side.
@@ -2141,6 +2632,7 @@ class WebViewPool(
                 """
                     (function() {
                       try {
+                        window.__multiaiDarkApplied = false;
                         var root = document.documentElement;
                         if (root) {
                           root.classList.remove('dark');
@@ -2180,7 +2672,14 @@ class WebViewPool(
                       }
                     };
                     reader.readAsDataURL(blob);
-                  }).catch(function() {});
+                  }).catch(function() {
+                    // r390: the old body was empty, so a failed fetch of a blob: URL was a tap that did nothing.
+                    try {
+                      if (window.$BLOB_BRIDGE_NAME && window.$BLOB_BRIDGE_NAME.onBlobFailed) {
+                        window.$BLOB_BRIDGE_NAME.onBlobFailed($qName);
+                      }
+                    } catch (_) {}
+                  });
                 })();
             """.trimIndent()
         }

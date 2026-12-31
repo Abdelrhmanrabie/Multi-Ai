@@ -8,13 +8,20 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [ChatTranscriptEntity::class, TopicEntity::class, TabVisitedSiteEntity::class],
-    version = 8,
+    entities = [
+        ChatTranscriptEntity::class,
+        TopicEntity::class,
+        TabVisitedSiteEntity::class,
+        MemoryEntity::class
+    ],
+    version = 9,
     exportSchema = false
 )
 abstract class BrowserDatabase : RoomDatabase() {
 
     abstract fun chatTranscriptDao(): ChatTranscriptDao
+
+    abstract fun memoryDao(): MemoryDao
     abstract fun topicDao(): TopicDao
     abstract fun tabVisitedSitesDao(): TabVisitedSitesDao
 
@@ -85,9 +92,8 @@ abstract class BrowserDatabase : RoomDatabase() {
         /**
          * v5 -> v6: intentionally empty.
          *
-         * An earlier build of this app stamped the database at v6 and v7 (see
-         * implementation-verification.md) while the code in this tree stayed at v5 with the same
-         * two entities. Opening a v6/v7 file with a v5 Room definition throws
+         * An earlier build of this app stamped the database at v6 and v7 while the code in this tree
+         * stayed at v5 with the same two entities. Opening a v6/v7 file with a v5 Room definition throws
          * "Room cannot verify the data integrity" on every launch, which is unrecoverable for the
          * user short of clearing app data. These no-op steps let any of those files open cleanly.
          * Nothing in the registered entities changed, so there is no schema work to do.
@@ -114,6 +120,30 @@ abstract class BrowserDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v8 -> v9: the memory table. DDL matches what Room generates for [MemoryEntity].
+         *
+         * Kept as a constant so a test can assert the columns without a database: this project has no
+         * room-testing dependency, so the migration cannot be executed in the JVM unit tests. What is
+         * tested is that this statement, the entity and the DAO name the same table and columns.
+         */
+        const val MEMORY_TABLE_DDL =
+            "CREATE TABLE IF NOT EXISTS `memories` (" +
+                "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`content` TEXT NOT NULL, " +
+                "`providerId` TEXT NOT NULL, " +
+                "`providerLabel` TEXT NOT NULL, " +
+                "`tabId` TEXT NOT NULL, " +
+                "`turnIndex` INTEGER NOT NULL, " +
+                "`sourceUrl` TEXT NOT NULL, " +
+                "`createdAtEpochMs` INTEGER NOT NULL)"
+
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(MEMORY_TABLE_DDL)
+            }
+        }
+
         fun getInstance(context: Context): BrowserDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -121,7 +151,13 @@ abstract class BrowserDatabase : RoomDatabase() {
                     BrowserDatabase::class.java,
                     "multi_ai_browser.db"
                 )
-                    .addMigrations(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+                    .addMigrations(
+                        MIGRATION_4_5,
+                        MIGRATION_5_6,
+                        MIGRATION_6_7,
+                        MIGRATION_7_8,
+                        MIGRATION_8_9
+                    )
                     // Belt and braces: a database from a newer build than this one would
                     // otherwise crash on launch. Recreating it is the only recovery Room offers.
                     .fallbackToDestructiveMigrationOnDowngrade()

@@ -46,6 +46,13 @@ class DarkSiteOverrides(private val storage: Storage) {
     }
 
     /** Excludes or includes a host given directly, for a settings screen that lists them. */
+    /** r275: the restore path. Normalised on the way in, so a backup cannot introduce a host this app would
+     *  never have stored itself. */
+    fun replaceHosts(hosts: Set<String>): Set<String> {
+        storage.write(hosts.mapNotNull { normaliseHost(it) }.toSet())
+        return this.hosts()
+    }
+
     fun setHostExcluded(host: String, excluded: Boolean): Set<String> {
         val normalised = normaliseHost(host) ?: return hosts()
         val current = hosts()

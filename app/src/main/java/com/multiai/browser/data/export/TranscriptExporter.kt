@@ -13,7 +13,15 @@ import java.util.Locale
 data class ExportResult(
     val fileName: String,
     val internalFilePath: String,
-    val publicDownloadUri: String?
+    val publicDownloadUri: String?,
+    /**
+     * r390: which public folder the copy went to, in the words a person reads, or null when there is no public copy.
+     *
+     * It exists because the two public paths are not the same folder: a transcript is published to
+     * `Documents/MultiAI` (r229) and a binary download to `Downloads`, so a message that says "to Downloads" for
+     * both was wrong for every transcript it described. A caller may now name the destination it actually got.
+     */
+    val publicLocation: String? = null
 )
 
 /**
@@ -43,6 +51,39 @@ class TranscriptExporter(private val appContext: Context) {
         return "Chat_${safeProvider}_${buildTimestampString(timestampMs)}.md"
     }
 
+    /**
+     * r346: the same name as the Markdown export, with the other extension, so a person who exports the same
+     * conversation twice finds the two files beside each other.
+     */
+    fun buildChatPdfFileName(
+        providerName: String,
+        timestampMs: Long = System.currentTimeMillis()
+    ): String {
+        val safeProvider = providerName
+            .replace(Regex("[^A-Za-z0-9]+"), "_")
+            .trim('_')
+            .ifBlank { "AI" }
+        return "Chat_${safeProvider}_${buildTimestampString(timestampMs)}.pdf"
+    }
+
+    /**
+     * r347: one name per image, numbered with its part and the total, so a person who exports a long
+     * conversation gets `..._1of3.png` and knows two more are coming.
+     */
+    fun buildChatImageFileNames(
+        providerName: String,
+        timestampMs: Long,
+        count: Int
+    ): List<String> {
+        val safeProvider = providerName
+            .replace(Regex("[^A-Za-z0-9]+"), "_")
+            .trim('_')
+            .ifBlank { "AI" }
+        val stamp = buildTimestampString(timestampMs)
+        val total = if (count < 1) 1 else count
+        return (1..total).map { part -> "Chat_${safeProvider}_${stamp}_${part}of${total}.png" }
+    }
+
     fun buildHandoffFileName(timestampMs: Long = System.currentTimeMillis()): String {
         return "handoff_brief_${buildTimestampString(timestampMs)}.txt"
     }
@@ -55,7 +96,12 @@ class TranscriptExporter(private val appContext: Context) {
     fun exportMarkdown(
         markdownContent: String,
         timestampMs: Long = System.currentTimeMillis(),
-        publishToDownloads: Boolean = false
+        publishToDownloads: Boolean = false,
+        /**
+         * r287: every export writes itself into the history unless the writer is the history itself. The
+         * default keeps every existing call site unchanged and still recorded.
+         */
+        recordHistory: Boolean = true
     ): ExportResult {
         val fileName = buildTimestampFileName(timestampMs)
         return exportFile(
@@ -101,7 +147,10 @@ class TranscriptExporter(private val appContext: Context) {
             .ifBlank { "handoff_source_transcript.md" }
         val internalDir = File(appContext.filesDir, "transcripts").apply { mkdirs() }
         val tempFile = File(internalDir, safeName)
-        tempFile.writeText(content, Charsets.UTF_8)
+        // r372: the handoff source transcript is written the same way, for the same reason.
+        if (!AtomicFileWrite.write(tempFile, content)) {
+            tempFile.writeText(content, Charsets.UTF_8)
+        }
         return tempFile
     }
 
@@ -109,7 +158,8 @@ class TranscriptExporter(private val appContext: Context) {
         fileName: String,
         mimeType: String,
         bytes: ByteArray,
-        publishToDownloads: Boolean = true
+        publishToDownloads: Boolean = true,
+        recordHistory: Boolean = true
     ): ExportResult {
         val internalDir = File(appContext.filesDir, "downloads").apply { mkdirs() }
         val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "download.bin" }
@@ -122,11 +172,45 @@ class TranscriptExporter(private val appContext: Context) {
             null
         }
 
-        return ExportResult(
+        val result = ExportResult(
             fileName = safeName,
             internalFilePath = internalFile.absolutePath,
-            publicDownloadUri = publicUri
+            publicDownloadUri = publicUri,
+            publicLocation = if (publicUri != null) DOWNLOADS_LOCATION else null
         )
+        if (recordHistory) recordExport(result, bytes.size)
+        return result
+    }
+
+    /**
+     * r287: one line in the export history. Written after the write returned, which is all this can know:
+     * "saved" here means the write happened, never that the file is still there.
+     */
+    private fun recordExport(result: ExportResult, bytes: Int) {
+        runCatching {
+            ExportHistoryStore(appContext).record(
+                ExportRecord(
+                    atMs = System.currentTimeMillis(),
+                    kind = ExportHistoryLog.kindOf(result.fileName),
+                    fileName = result.fileName,
+                    bytes = bytes,
+                    // r390: [ExportDestination.DOWNLOADS] means "a public folder" here, not the Downloads folder: a
+                    // transcript is published to Documents/MultiAI (r229). The name is kept because it is the value
+                    // stored in the history's own JSON, and the note now says where the file actually went.
+                    destination = if (result.publicLocation != null) {
+                        ExportDestination.DOWNLOADS
+                    } else {
+                        ExportDestination.INTERNAL
+                    },
+                    state = ExportState.WRITTEN,
+                    note = if (result.publicLocation != null) {
+                        "written to " + result.publicLocation + "; the app keeps a copy in its own storage"
+                    } else {
+                        "written inside the app only"
+                    }
+                )
+            )
+        }
     }
 
     private fun exportFile(
@@ -134,11 +218,18 @@ class TranscriptExporter(private val appContext: Context) {
         fileName: String,
         mimeType: String,
         content: String,
-        publishToDownloads: Boolean = false
+        publishToDownloads: Boolean = false,
+        recordHistory: Boolean = true
     ): ExportResult {
         val internalDir = File(appContext.filesDir, subDir).apply { mkdirs() }
         val internalFile = File(internalDir, fileName)
-        internalFile.writeText(content, Charsets.UTF_8)
+        // r372: a transcript is written header-first, so a write that is cut off leaves a file that claims more turns
+        // than it holds. Write beside the target and rename, so the target is either the old file or the whole new one.
+        if (!AtomicFileWrite.write(internalFile, content)) {
+            // The temporary copy could not be written at all (no space to even hold a second copy). Fall back to the
+            // direct write rather than failing an export that used to succeed.
+            internalFile.writeText(content, Charsets.UTF_8)
+        }
 
         val publicUri = if (publishToDownloads) {
             writeTextToPublicDocuments(fileName, mimeType, content.toByteArray(Charsets.UTF_8))
@@ -146,11 +237,14 @@ class TranscriptExporter(private val appContext: Context) {
             null
         }
 
-        return ExportResult(
+        val result = ExportResult(
             fileName = fileName,
             internalFilePath = internalFile.absolutePath,
-            publicDownloadUri = publicUri
+            publicDownloadUri = publicUri,
+            publicLocation = if (publicUri != null) DOCUMENTS_LOCATION else null
         )
+        if (recordHistory) recordExport(result, content.toByteArray(Charsets.UTF_8).size)
+        return result
     }
 
     /**
@@ -251,6 +345,10 @@ class TranscriptExporter(private val appContext: Context) {
     companion object {
         /** r229: the folder transcripts are published into, under Documents. */
         const val DOCUMENTS_FOLDER = "MultiAI"
+
+        /** r390: the two public destinations, named the way a person finds them. */
+        const val DOCUMENTS_LOCATION = "Documents/" + DOCUMENTS_FOLDER
+        const val DOWNLOADS_LOCATION = "Downloads"
 
         /** The timestamp format both the file name and the provenance line use. */
         fun timestampString(timestampMs: Long = System.currentTimeMillis()): String =

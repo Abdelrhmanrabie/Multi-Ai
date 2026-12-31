@@ -12,7 +12,14 @@ data class PromptInjectionResult(
      * How many inject-and-verify attempts this result describes. 1 means the first attempt was
      * believed; 2 means the editor dropped the text once and the retry is what the user is looking at.
      */
-    val attempts: Int = 1
+    val attempts: Int = 1,
+    /**
+     * r256: true when the injection refused to type because the composer already held the user's text.
+     * This is not a failure of the injection: it is the guard doing its job, and it must not be retried.
+     */
+    val blockedByDraft: Boolean = false,
+    /** A short quote of what the user had already typed, for [ComposerDraftGuard.stopMessage]. */
+    val existingPreview: String? = null
 )
 
 data class MarkdownAttachResult(
@@ -128,7 +135,7 @@ object HandoffInjector {
         }.trimEnd()
     }
 
-    private const val DEEP_DOM_HELPERS_JS = """
+    internal const val DEEP_DOM_HELPERS_JS = """
                 function queryAllDeep(root, selector) {
                   var out = [];
                   if (!root) return out;
@@ -526,12 +533,21 @@ object HandoffInjector {
 
     fun buildInjectPromptScript(
         profile: ScraperProfile,
-        promptText: String
+        promptText: String,
+        /**
+         * r351: when true, an input that already holds text keeps it and gets the prompt after it, separated by
+         * [com.multiai.browser.data.settings.PromptInsertion.SEPARATOR]. Off is the handoff's behaviour - the
+         * brief replaces whatever was in the box - so every existing caller is unchanged.
+         */
+        appendIfNotEmpty: Boolean = false
     ): String {
         val selectorsJson = JSONArray(
             profile.inputSelectors.ifEmpty { ScraperProfile.DEFAULT_INPUT_SELECTORS }
         ).toString()
         val quotedPrompt = JSONObject.quote(promptText)
+        val quotedSeparator = JSONObject.quote(
+            com.multiai.browser.data.settings.PromptInsertion.SEPARATOR
+        )
 
         return """
             (function() {
@@ -539,6 +555,8 @@ object HandoffInjector {
                 $DEEP_DOM_HELPERS_JS
                 var selectors = $selectorsJson;
                 var prompt = $quotedPrompt;
+                var appendIfNotEmpty = $appendIfNotEmpty;
+                var separator = $quotedSeparator;
                 var found = findBestEditableTarget(selectors);
                 var target = found ? found.el : null;
                 var matchedSelector = found ? found.selector : null;
@@ -548,6 +566,76 @@ object HandoffInjector {
                     injected: false,
                     matchedSelector: null,
                     reason: 'No matching prompt input element found'
+                  });
+                }
+
+                // r351: a box that already holds text keeps it. The composition is the same rule as
+                // PromptInsertion.textFor, and the separator comes from that object rather than from a second
+                // literal here.
+                if (appendIfNotEmpty) {
+                  var currentText = readEditorTextForVerify(target);
+                  if (currentText && currentText.trim()) {
+                    prompt = currentText.replace(/\s+$/, '') + separator + prompt;
+                  }
+                }
+
+                // r256: the draft guard. Read the composer before touching it, and refuse to type over
+                // text this app did not write. The stamp is two attributes set at the same moment as our
+                // own text: the owner token and the length we wrote. See ComposerDraftGuard for the rule
+                // and for the hole this leaves (an edit that keeps the length).
+                var OWNER_ATTR = 'data-multiai-owner';
+                var LEN_ATTR = 'data-multiai-written-len';
+                var OWNER_TOKEN = 'multiai';
+
+                function readComposerNow(el) {
+                  if (!el) return '';
+                  var t = (el.tagName || '').toLowerCase();
+                  var raw = (t === 'textarea' || t === 'input')
+                    ? (typeof el.value === 'string' ? el.value : '')
+                    : (el.innerText || el.textContent || '');
+                  return String(raw || '').replace(/\u200B/g, '').replace(/\r\n/g, '\n').trim();
+                }
+
+                var existingText = readComposerNow(target);
+                var ownerToken = null;
+                var writtenLen = -1;
+                try {
+                  ownerToken = target.getAttribute ? target.getAttribute(OWNER_ATTR) : null;
+                  var rawLen = target.getAttribute ? target.getAttribute(LEN_ATTR) : null;
+                  writtenLen = rawLen === null || rawLen === undefined ? -1 : parseInt(rawLen, 10);
+                  if (isNaN(writtenLen)) writtenLen = -1;
+                } catch (_) { ownerToken = null; writtenLen = -1; }
+
+                var draftVerdict = 'empty';
+                if (existingText) {
+                  draftVerdict = (ownerToken === OWNER_TOKEN && writtenLen === existingText.length)
+                    ? 'ours'
+                    : 'user';
+                  // r398: the box holding exactly the text this call is about to type is our own leftover - a
+                  // previous attempt typed it and the send did not happen. The owner token does not survive that:
+                  // a second attempt carries a new token, so the guard read our own text as a stranger's and
+                  // refused, which locked the feature out until the person cleared the box by hand. Refusing is
+                  // for text that is genuinely someone else's, and this is the one case where it is provably not.
+                  if (draftVerdict === 'user' && !appendIfNotEmpty && existingText.trim() === prompt.trim()) {
+                    draftVerdict = 'ours';
+                  }
+                }
+
+                // r351: the guard exists so this app never types over someone's draft. Append mode is the one
+                // caller whose whole purpose is to keep that draft and add to it, so a 'user' verdict does not
+                // stop it - the text stays, and the prompt goes after it.
+                if (draftVerdict === 'user' && !appendIfNotEmpty) {
+                  // Stop before focus, before the composition reset, before anything that could disturb
+                  // what he is in the middle of writing.
+                  return JSON.stringify({
+                    injected: false,
+                    verified: false,
+                    blockedByDraft: true,
+                    matchedSelector: matchedSelector,
+                    contentLength: 0,
+                    existingLength: existingText.length,
+                    existingPreview: existingText.slice(0, 80),
+                    reason: 'Composer already holds text this app did not type'
                   });
                 }
 
@@ -746,6 +834,14 @@ object HandoffInjector {
                   code: 'Space'
                 }));
 
+                // r256: stamp what we wrote, so a later injection can tell our text from his.
+                try {
+                  if (typeof target.setAttribute === 'function') {
+                    target.setAttribute(OWNER_ATTR, OWNER_TOKEN);
+                    target.setAttribute(LEN_ATTR, String(normalizeComparable(readEditorTextForVerify(target)).length));
+                  }
+                } catch (_) {}
+
                 // Report only what was measured in the page, never what was attempted.
                 var verified = didApplyPrompt(target, prompt);
                 return JSON.stringify({
@@ -918,8 +1014,12 @@ object HandoffInjector {
      * than inline at the call site, because a retry loop that is not bounded is how an injection hangs
      * with the user watching a spinner.
      */
-    fun shouldRetryInjection(attempt: Int, verified: Boolean): Boolean =
-        !verified && attempt < MAX_INJECTION_ATTEMPTS
+    fun shouldRetryInjection(
+        attempt: Int,
+        verified: Boolean,
+        blockedByDraft: Boolean = false
+    ): Boolean =
+        !verified && !blockedByDraft && attempt < MAX_INJECTION_ATTEMPTS
 
     /**
      * The failure line the user sees. It says what was measured, against what, and after how many
@@ -941,11 +1041,22 @@ object HandoffInjector {
             )
         return try {
             val obj = JSONObject(unwrapped)
+            val blocked = obj.optBoolean("blockedByDraft", false)
+            val preview = obj.optString("existingPreview").takeIf { it.isNotBlank() && it != "null" }
             PromptInjectionResult(
                 injected = obj.optBoolean("injected", false),
                 matchedSelector = obj.optString("matchedSelector").takeIf { it.isNotBlank() && it != "null" },
-                reason = obj.optString("reason").takeIf { it.isNotBlank() && it != "null" },
-                contentLength = obj.optInt("contentLength", 0)
+                // A guard stop replaces the raw page reason with the sentence the user needs: what
+                // happened, that nothing was typed over it, and what to do next. Every caller that
+                // already shows `reason` therefore shows the right thing without knowing about the guard.
+                reason = if (blocked) {
+                    ComposerDraftGuard.stopMessage(preview.orEmpty())
+                } else {
+                    obj.optString("reason").takeIf { it.isNotBlank() && it != "null" }
+                },
+                contentLength = obj.optInt("contentLength", 0),
+                blockedByDraft = blocked,
+                existingPreview = preview
             )
         } catch (e: Exception) {
             PromptInjectionResult(

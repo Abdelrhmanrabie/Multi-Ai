@@ -68,11 +68,25 @@ object ManualCaptureAssembler {
      *
      * Assembly is done in memory on purpose: the whole string is needed once to write a file whose
      * bytes match the endpoint path exactly, and a million-word conversation is a few megabytes.
+     *
+     * r312: the header is built from the count the body actually holds. It used to be passed in, which
+     * forced the caller to pass the spool's count - and that is how a file could say it held twelve turns
+     * over a body that held none.
      */
+    fun assemble(spoolFile: File, headerFor: (turnCount: Int) -> String): Result {
+        val captures = readCaptures(spoolFile)
+        if (captures.isEmpty()) return Result("", 0)
+        return assembleCaptures(captures, headerFor(captures.size))
+    }
+
+    /** The same assembly with a header that does not depend on the count. Kept for the tests that pin the body. */
     fun assemble(spoolFile: File, header: String): Result {
         val captures = readCaptures(spoolFile)
         if (captures.isEmpty()) return Result("", 0)
+        return assembleCaptures(captures, header)
+    }
 
+    private fun assembleCaptures(captures: List<Capture>, header: String): Result {
         // A page that never reported a usable position leaves every capture at 0. Scrolling up finds the
         // newest turn first, so in that case the capture order is the reverse of the reading order.
         //
