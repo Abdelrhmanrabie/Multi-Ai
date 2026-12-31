@@ -8931,28 +8931,6 @@ class BrowserViewModel(application: Application) :
         syncPoolState()
     }
 
-    fun setAppInForeground(inForeground: Boolean) {
-        isAppInForeground = inForeground
-    }
-
-    fun setAppLanguage(language: AppLanguage) {
-        if (language == _displaySettings.value.appLanguage) return
-        displayPreferences.setAppLanguage(language)
-        _displaySettings.value = _displaySettings.value.copy(appLanguage = language)
-        _snackbarEvents.tryEmit(
-            if (language == AppLanguage.ARABIC) "تم تغيير لغة الواجهة إلى العربية" else "Interface language set to English"
-        )
-    }
-
-    private fun notifyReplyIfAway(tabId: String, summaryLabel: String) {
-        val app = getApplication<Application>()
-        if (!isAppInForeground || tabId != _uiState.value.activeTabId) {
-            if (ReplyNotifier.canPost(app)) {
-                ReplyNotifier.notifyReplyFinished(app, tabId, summaryLabel)
-            }
-        }
-    }
-
     private fun syncPoolState() {
         val activePoolIds = webViewPool.getActivePoolTabIds()
         _uiState.update { state ->

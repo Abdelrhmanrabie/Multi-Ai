@@ -1223,24 +1223,6 @@ fun BrowserScreen(
                     }
                 }
 
-                if (uiState.quickSendBarOpen) {
-                    QuickSendBar(
-                        prompt = uiState.quickSendPrompt,
-                        activeLabel = activeTab.customLabel,
-                        openTabCount = orderedTabs.size,
-                        isSending = uiState.isComparing || !uiState.compressionStatusMessage.isNullOrBlank(),
-                        onPromptChange = viewModel::setQuickSendPrompt,
-                        onSendActive = viewModel::sendQuickPromptToActiveTab,
-                        onSendCompare = viewModel::openCompareWithQuickPrompt,
-                        onSendBroadcastAll = viewModel::broadcastQuickPrompt,
-                        onOpenTemplates = { showPromptLibrary = true },
-                        onClose = viewModel::toggleQuickSendBar,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .imePadding()
-                            .padding(horizontal = 12.dp, vertical = 10.dp)
-                    )
-                }
             },
             dismissButton = {
                 TextButton(onClick = viewModel::dismissSummarizationError) {
@@ -1351,25 +1333,6 @@ fun BrowserScreen(
                     ) {
                         Text("Browse Files")
                     }
-                }
-
-                if (uiState.quickSendBarOpen) {
-                    QuickSendBar(
-                        prompt = uiState.quickSendPrompt,
-                        activeLabel = activeTab.customLabel,
-                        openTabCount = orderedTabs.size,
-                        isSending = uiState.isComparing || !uiState.compressionStatusMessage.isNullOrBlank(),
-                        onPromptChange = viewModel::setQuickSendPrompt,
-                        onSendActive = viewModel::sendQuickPromptToActiveTab,
-                        onSendCompare = viewModel::openCompareWithQuickPrompt,
-                        onSendBroadcastAll = viewModel::broadcastQuickPrompt,
-                        onOpenTemplates = { showPromptLibrary = true },
-                        onClose = viewModel::toggleQuickSendBar,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .imePadding()
-                            .padding(horizontal = 12.dp, vertical = 10.dp)
-                    )
                 }
             }
         )
@@ -1547,25 +1510,6 @@ private fun NewTopicWorkspaceDialog(
                             label = { Text(tab.customLabel, maxLines = 1) }
                         )
                     }
-                }
-
-                if (uiState.quickSendBarOpen) {
-                    QuickSendBar(
-                        prompt = uiState.quickSendPrompt,
-                        activeLabel = activeTab.customLabel,
-                        openTabCount = orderedTabs.size,
-                        isSending = uiState.isComparing || !uiState.compressionStatusMessage.isNullOrBlank(),
-                        onPromptChange = viewModel::setQuickSendPrompt,
-                        onSendActive = viewModel::sendQuickPromptToActiveTab,
-                        onSendCompare = viewModel::openCompareWithQuickPrompt,
-                        onSendBroadcastAll = viewModel::broadcastQuickPrompt,
-                        onOpenTemplates = { showPromptLibrary = true },
-                        onClose = viewModel::toggleQuickSendBar,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .imePadding()
-                            .padding(horizontal = 12.dp, vertical = 10.dp)
-                    )
                 }
             }
         },
