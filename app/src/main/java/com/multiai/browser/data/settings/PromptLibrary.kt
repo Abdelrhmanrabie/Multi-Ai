@@ -15,8 +15,14 @@ import org.json.JSONObject
 data class SavedPrompt(
     val id: String,
     val title: String,
-    val text: String
-)
+    val text: String,
+    val category: String = DEFAULT_CATEGORY,
+    val pinned: Boolean = false
+) {
+    companion object {
+        const val DEFAULT_CATEGORY = "General"
+    }
+}
 
 /**
  * r351: the text one insertion puts into the page.
@@ -47,6 +53,12 @@ object PromptLibraryCodec {
                     put("id", prompt.id)
                     put("title", prompt.title)
                     put("text", prompt.text)
+                    if (prompt.category != SavedPrompt.DEFAULT_CATEGORY) {
+                        put("category", prompt.category)
+                    }
+                    if (prompt.pinned) {
+                        put("pinned", true)
+                    }
                 }
             )
         }
@@ -64,8 +76,18 @@ object PromptLibraryCodec {
             val id = entry.optString("id").trim()
             val title = entry.optString("title")
             val body = entry.optString("text")
+            val category = entry.optString("category").trim().ifBlank { SavedPrompt.DEFAULT_CATEGORY }
+            val pinned = entry.optBoolean("pinned", false)
             if (id.isEmpty() || body.isBlank()) continue
-            out.add(SavedPrompt(id = id, title = title, text = body))
+            out.add(
+                SavedPrompt(
+                    id = id,
+                    title = title,
+                    text = body,
+                    category = category,
+                    pinned = pinned
+                )
+            )
         }
         return out
     }

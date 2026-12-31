@@ -37,6 +37,8 @@ import com.multiai.browser.data.export.BroadcastState
 fun BroadcastResultsDialog(
     run: BroadcastRun,
     onCopy: (label: String, text: String) -> Unit,
+    onExportHtml: (BroadcastRun) -> Unit = {},
+    onExportJson: (BroadcastRun) -> Unit = {},
     onJumpToTab: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -146,6 +148,15 @@ fun BroadcastResultsDialog(
                         }
                     }
                 }
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                TextButton(onClick = { onCopy("Broadcast", run.markdown()) }) {
+                    Text("Copy all")
+                }
+                TextButton(onClick = { onExportHtml(run) }) { Text("HTML") }
+                TextButton(onClick = { onExportJson(run) }) { Text("JSON") }
             }
         },
         confirmButton = {

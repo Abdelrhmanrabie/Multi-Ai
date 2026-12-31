@@ -22,6 +22,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.multiai.browser.data.settings.AppLanguage
+import com.multiai.browser.model.ShellGroup
 import com.multiai.browser.model.ShellOverflow
 import com.multiai.browser.model.ShellMenuEntry
 
@@ -47,6 +49,7 @@ import com.multiai.browser.model.ShellMenuEntry
 @Composable
 fun ShellMenuSheet(
     entries: List<ShellMenuEntry>,
+    appLanguage: AppLanguage = AppLanguage.ENGLISH,
     onDismiss: () -> Unit,
     onAction: (ShellMenuEntry) -> Unit
 ) {
@@ -72,8 +75,20 @@ fun ShellMenuSheet(
         ) {
             sections.forEach { section ->
                 item(key = "header-" + section.group.name) {
+                    val headerTitle = if (appLanguage == AppLanguage.ARABIC) {
+                        when (section.group) {
+                            ShellGroup.PAGE -> "الصفحة"
+                            ShellGroup.CHAT -> "المحادثة"
+                            ShellGroup.TOPICS -> "المواضيع"
+                            ShellGroup.STATE -> "الحالة"
+                            ShellGroup.LIBRARY -> "المكتبة"
+                            ShellGroup.THEIRS -> "التطبيق"
+                        }
+                    } else {
+                        section.group.title
+                    }
                     Text(
-                        text = section.group.title,
+                        text = headerTitle,
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontWeight = FontWeight.SemiBold,
                             letterSpacing = 0.6.sp

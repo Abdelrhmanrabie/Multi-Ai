@@ -163,10 +163,17 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import com.multiai.browser.data.compare.ArenaOutcome
+import com.multiai.browser.data.compare.ArenaStatsCodec
+import com.multiai.browser.data.compare.ArenaStatsStore
 import com.multiai.browser.data.compare.CompareHistoryStore
+import com.multiai.browser.data.compare.ProviderArenaStanding
 import com.multiai.browser.data.compare.SavedCompareRecord
 import com.multiai.browser.data.export.MultiFormatExporter
 import com.multiai.browser.data.settings.AppLanguage
+import com.multiai.browser.data.settings.SystemPersona
+import com.multiai.browser.data.settings.SystemPersonaStore
+import com.multiai.browser.data.settings.SystemPersonas
 import com.multiai.browser.scraper.LivePageOutline
 import org.json.JSONObject
 import java.io.File
@@ -967,6 +974,18 @@ class BrowserViewModel(application: Application) :
     private val _compareHistory = MutableStateFlow(compareHistoryStore.load())
     val compareHistory: StateFlow<List<SavedCompareRecord>> = _compareHistory.asStateFlow()
 
+    private val arenaStatsStore = ArenaStatsStore(application.applicationContext)
+    private val _arenaStandings = MutableStateFlow(ArenaStatsCodec.computeStandings(arenaStatsStore.loadVotes()))
+    val arenaStandings: StateFlow<List<ProviderArenaStanding>> = _arenaStandings.asStateFlow()
+    private val _arenaTotalVotes = MutableStateFlow(arenaStatsStore.loadVotes().size)
+    val arenaTotalVotes: StateFlow<Int> = _arenaTotalVotes.asStateFlow()
+
+    private val personaStore = SystemPersonaStore(application.applicationContext)
+    private val _activePersona = MutableStateFlow(
+        SystemPersonas.resolve(personaStore.selectedId(), personaStore.customInstruction())
+    )
+    val activePersona: StateFlow<SystemPersona> = _activePersona.asStateFlow()
+
     @Volatile
     private var isAppInForeground: Boolean = true
     private var promptQueueJob: Job? = null
@@ -1436,6 +1455,55 @@ class BrowserViewModel(application: Application) :
         _snackbarEvents.tryEmit(
             if (language == AppLanguage.ARABIC) "تم تغيير لغة الواجهة إلى العربية" else "Interface language set to English"
         )
+    }
+
+    fun trimBackgroundWebViews() {
+        webViewPool.evictBackgroundTabsOnLowMemory()
+        syncPoolState()
+        _snackbarEvents.tryEmit("Freed background WebView RAM")
+    }
+
+    fun openArenaLeaderboard() {
+        _uiState.update { it.copy(showArenaLeaderboardDialog = true) }
+    }
+
+    fun dismissArenaLeaderboard() {
+        _uiState.update { it.copy(showArenaLeaderboardDialog = false) }
+    }
+
+    fun cycleSystemPersona() {
+        val list = SystemPersonas.BUILTIN
+        val curIndex = list.indexOfFirst { it.id == _activePersona.value.id }
+        val next = list[(curIndex + 1) % list.size]
+        personaStore.setSelectedId(next.id)
+        _activePersona.value = next
+        _snackbarEvents.tryEmit(
+            if (next.instruction.isBlank()) "Persona cleared (Default)"
+            else "Persona: ${next.name}"
+        )
+    }
+
+    fun voteCompareOutcome(outcome: ArenaOutcome) {
+        val session = _uiState.value.compareSession ?: return
+        if (_uiState.value.compareVotedOutcome != null) return
+        val updated = arenaStatsStore.recordVote(session, outcome)
+        _arenaStandings.value = ArenaStatsCodec.computeStandings(updated)
+        _arenaTotalVotes.value = updated.size
+        _uiState.update { it.copy(compareVotedOutcome = outcome) }
+        val msg = when (outcome) {
+            ArenaOutcome.LEFT_WIN -> "Recorded win for ${session.left.providerLabel}"
+            ArenaOutcome.RIGHT_WIN -> "Recorded win for ${session.right.providerLabel}"
+            ArenaOutcome.TIE -> "Recorded tie between ${session.left.providerLabel} & ${session.right.providerLabel}"
+        }
+        _snackbarEvents.tryEmit(msg)
+    }
+
+    fun resetArenaStats() {
+        arenaStatsStore.clear()
+        _arenaStandings.value = emptyList()
+        _arenaTotalVotes.value = 0
+        _uiState.update { it.copy(compareVotedOutcome = null) }
+        _snackbarEvents.tryEmit("Cleared Arena Leaderboard votes")
     }
 
     private fun notifyReplyIfAway(tabId: String, summaryLabel: String) {
@@ -5090,7 +5158,8 @@ class BrowserViewModel(application: Application) :
             is com.multiai.browser.data.compare.ComparePlanResult.Ready -> result.plan
         }
         val startFresh = state.compareStartFresh
-        _uiState.update { it.copy(isComparing = true) }
+        val outgoingPrompt = SystemPersonas.applyPrefix(_activePersona.value, plan.prompt)
+        _uiState.update { it.copy(isComparing = true, compareVotedOutcome = null) }
         viewModelScope.launch {
             val leftTabId = ensureTabForProvider(plan.leftProviderId)
             val rightTabId = ensureTabForProvider(plan.rightProviderId, protectedTabId = leftTabId)
@@ -5133,7 +5202,7 @@ class BrowserViewModel(application: Application) :
                         val profile = scraperConfigRepository.getProfile(tab.provider.id, tab.currentUrl)
                         val before = pageTextLength(tab.tabId)
                         val outcome = withTimeoutOrNull(AnswerWait.SEND_CEILING_MS) {
-                            sendPromptToTabOutcome(tab.tabId, plan.prompt, startFresh = startFresh)
+                            sendPromptToTabOutcome(tab.tabId, outgoingPrompt, startFresh = startFresh)
                         }
                         val verdict = when {
                             outcome == null -> AnswerWait.Verdict.SendTimedOut(AnswerWait.SEND_CEILING_MS)
@@ -5204,6 +5273,7 @@ class BrowserViewModel(application: Application) :
                 compareLeftProviderId = record.session.left.providerId.ifBlank { it.compareLeftProviderId },
                 compareRightProviderId = record.session.right.providerId.ifBlank { it.compareRightProviderId },
                 compareSession = record.session,
+                compareVotedOutcome = null,
                 showCompareDialog = true
             )
         }
@@ -5218,7 +5288,30 @@ class BrowserViewModel(application: Application) :
     // ── ChatHub-style Quick Send Bar ─────────────────────────────────────────
 
     fun toggleQuickSendBar() {
-        _uiState.update { it.copy(quickSendBarOpen = !it.quickSendBarOpen) }
+        _uiState.update { state ->
+            val nextOpen = !state.quickSendBarOpen
+            val defaults = if (state.quickSendSelectedTabIds.isEmpty()) {
+                state.orderedTabs.filter { it.provider.id.isNotBlank() }.map { it.tabId }.toSet()
+            } else {
+                state.quickSendSelectedTabIds.filterTo(LinkedHashSet()) { it in state.tabs }
+            }
+            state.copy(
+                quickSendBarOpen = nextOpen,
+                quickSendSelectedTabIds = defaults
+            )
+        }
+    }
+
+    fun toggleQuickSendTarget(tabId: String) {
+        _uiState.update { state ->
+            val current = if (state.quickSendSelectedTabIds.isEmpty()) {
+                state.orderedTabs.filter { it.provider.id.isNotBlank() }.map { it.tabId }.toSet()
+            } else {
+                state.quickSendSelectedTabIds
+            }
+            val next = if (tabId in current) current - tabId else current + tabId
+            state.copy(quickSendSelectedTabIds = next)
+        }
     }
 
     fun setQuickSendPrompt(text: String) {
@@ -5227,11 +5320,12 @@ class BrowserViewModel(application: Application) :
 
     fun sendQuickPromptToActiveTab() {
         val state = _uiState.value
-        val prompt = state.quickSendPrompt.trim()
-        if (prompt.isBlank()) {
+        val raw = state.quickSendPrompt.trim()
+        if (raw.isBlank()) {
             _snackbarEvents.tryEmit("Write a prompt first.")
             return
         }
+        val prompt = SystemPersonas.applyPrefix(_activePersona.value, raw)
         val activeTab = state.activeTab
         _uiState.update { it.copy(quickSendPrompt = "") }
         viewModelScope.launch {
@@ -5261,6 +5355,7 @@ class BrowserViewModel(application: Application) :
                 comparePrompt = if (prompt.isNotBlank()) prompt else state.comparePrompt,
                 compareLeftProviderId = defaultLeft,
                 compareRightProviderId = defaultRight,
+                compareVotedOutcome = null,
                 showCompareDialog = true
             )
         }
@@ -5269,30 +5364,119 @@ class BrowserViewModel(application: Application) :
     fun broadcastQuickPrompt() {
         val state = _uiState.value
         if (state.isExtracting || state.isCompressing || state.isSecondOpinionSending) return
-        val prompt = state.quickSendPrompt.trim()
-        if (prompt.isBlank()) {
+        val raw = state.quickSendPrompt.trim()
+        if (raw.isBlank()) {
             _snackbarEvents.tryEmit("Write a prompt to broadcast first.")
             return
         }
+        val selected = state.quickSendSelectedTabIds
+        val candidateTabs = state.orderedTabs
+            .filter { it.provider.id.isNotBlank() }
+            .filter { selected.isEmpty() || it.tabId in selected }
         val targets = com.multiai.browser.data.export.Broadcast.targets(
-            state.orderedTabs
-                .filter { it.provider.id.isNotBlank() }
-                .map { tab ->
-                    com.multiai.browser.data.export.BroadcastTarget(
-                        tabId = tab.tabId,
-                        providerId = tab.provider.id,
-                        providerLabel = tab.customLabel.ifBlank { tab.provider.label }
-                    )
-                }
+            candidateTabs.map { tab ->
+                com.multiai.browser.data.export.BroadcastTarget(
+                    tabId = tab.tabId,
+                    providerId = tab.provider.id,
+                    providerLabel = tab.customLabel.ifBlank { tab.provider.label }
+                )
+            }
         )
         if (targets.isEmpty()) {
-            _snackbarEvents.tryEmit("No open AI tabs to broadcast to.")
+            _snackbarEvents.tryEmit("Select at least one open AI tab to broadcast to.")
             return
         }
+        val prompt = SystemPersonas.applyPrefix(_activePersona.value, raw)
         val sourceTabId = state.activeTabId
         _uiState.update { it.copy(quickSendPrompt = "", quickSendBarOpen = false) }
         activeOperationJob = viewModelScope.launch {
             executeBroadcastQuestion(prompt, targets, sourceTabId)
+        }
+    }
+
+    fun exportBroadcastRunAsHtml(run: com.multiai.browser.data.export.BroadcastRun) {
+        exportRawMarkdownAsFormat(
+            markdown = run.markdown(),
+            baseName = "Broadcast_${transcriptExporter.buildTimestampString(run.startedAtMs)}",
+            providerLabel = "Broadcast (${run.answers.size})",
+            sourceUrl = "",
+            timestampMs = run.startedAtMs,
+            extension = "html",
+            mimeType = "text/html"
+        )
+    }
+
+    fun exportBroadcastRunAsJson(run: com.multiai.browser.data.export.BroadcastRun) {
+        exportRawMarkdownAsFormat(
+            markdown = run.markdown(),
+            baseName = "Broadcast_${transcriptExporter.buildTimestampString(run.startedAtMs)}",
+            providerLabel = "Broadcast (${run.answers.size})",
+            sourceUrl = "",
+            timestampMs = run.startedAtMs,
+            extension = "json",
+            mimeType = "application/json"
+        )
+    }
+
+    fun exportComparisonAsHtml() {
+        val session = _uiState.value.compareSession ?: return
+        val startedAt = System.currentTimeMillis()
+        val run = com.multiai.browser.data.compare.CompareRules.document(session, startedAt)
+        exportRawMarkdownAsFormat(
+            markdown = run.markdown(),
+            baseName = "Compare_${transcriptExporter.buildTimestampString(startedAt)}",
+            providerLabel = "${session.left.providerLabel} vs ${session.right.providerLabel}",
+            sourceUrl = "",
+            timestampMs = startedAt,
+            extension = "html",
+            mimeType = "text/html"
+        )
+    }
+
+    private fun exportRawMarkdownAsFormat(
+        markdown: String,
+        baseName: String,
+        providerLabel: String,
+        sourceUrl: String,
+        timestampMs: Long,
+        extension: String,
+        mimeType: String
+    ) {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val payload = withContext(Dispatchers.Default) {
+                if (extension == "html") {
+                    MultiFormatExporter.toHtml(markdown, providerLabel, sourceUrl)
+                } else {
+                    MultiFormatExporter.toJson(markdown, providerLabel, sourceUrl, timestampMs)
+                }
+            }
+            val exported = withContext(Dispatchers.IO) {
+                transcriptExporter.exportBinaryDownload(
+                    fileName = "$baseName.$extension",
+                    mimeType = mimeType,
+                    bytes = payload.toByteArray(Charsets.UTF_8),
+                    publishToDownloads = true,
+                    recordHistory = true
+                )
+            }
+            _snackbarEvents.tryEmit("Saved ${exported.fileName}.")
+            val uri = runCatching {
+                FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", File(exported.internalFilePath))
+            }.getOrNull()
+            if (uri != null) {
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = mimeType
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, exported.fileName)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                val chooser = Intent.createChooser(shareIntent, "Share ${exported.fileName}").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                runCatching { app.startActivity(chooser) }
+            }
         }
     }
 

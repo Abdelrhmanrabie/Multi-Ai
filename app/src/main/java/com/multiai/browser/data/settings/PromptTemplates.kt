@@ -33,27 +33,38 @@ object PromptTemplates {
         SavedPrompt(
             id = "starter_explain",
             title = "Explain Simply",
-            text = "Explain {{topic}} clearly from first principles, with one concrete real-world example and common pitfalls to avoid."
+            text = "Explain {{topic}} clearly from first principles, with one concrete real-world example and common pitfalls to avoid.",
+            category = "Learning"
         ),
         SavedPrompt(
             id = "starter_code_review",
             title = "Senior Code Review",
-            text = "Review the following {{language}} code for bugs, race conditions, edge cases, and maintainability. Provide minimal, concrete fixes:\n\n{{code}}"
+            text = "Review the following {{language}} code for bugs, race conditions, edge cases, and maintainability. Provide minimal, concrete fixes:\n\n{{code}}",
+            category = "Coding"
+        ),
+        SavedPrompt(
+            id = "starter_debug",
+            title = "Debug Root Cause",
+            text = "Analyze this error or unexpected behavior step by step, list the 3 most likely root causes ranked by probability, and propose a minimal fix:\n\n{{issue}}",
+            category = "Coding"
         ),
         SavedPrompt(
             id = "starter_translate_ar",
             title = "Translate to Arabic",
-            text = "Translate the following text into natural, accurate Arabic while preserving technical terms and formatting:\n\n{{text}}"
+            text = "Translate the following text into natural, accurate Arabic while preserving technical terms and formatting:\n\n{{text}}",
+            category = "Translate"
         ),
         SavedPrompt(
             id = "starter_pros_cons",
             title = "Decision Matrix",
-            text = "Compare {{option_a}} vs {{option_b}} for {{use_case}}. Give a concise comparison table, key tradeoffs, and a clear recommendation."
+            text = "Compare {{option_a}} vs {{option_b}} for {{use_case}}. Give a concise comparison table, key tradeoffs, and a clear recommendation.",
+            category = "Analysis"
         ),
         SavedPrompt(
             id = "starter_summarize",
             title = "Structured Summary",
-            text = "Summarize the key points, decisions, action items, and open questions from the text below in bullet points:\n\n{{text}}"
+            text = "Summarize the key points, decisions, action items, and open questions from the text below in bullet points:\n\n{{text}}",
+            category = "Writing"
         )
     )
 }

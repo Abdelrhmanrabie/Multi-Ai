@@ -254,14 +254,18 @@ fun TranscriptReaderDialog(
             }
         },
         dismissButton = {
-            if (onExportHtml != null || onExportJson != null) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (onExportHtml != null) {
-                        TextButton(onClick = { onExportHtml(transcript) }) { Text("HTML") }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                val allText = turns?.joinToString("\n\n") { "${it.heading} (${it.role})\n${it.body}" }.orEmpty()
+                if (allText.isNotBlank()) {
+                    TextButton(onClick = { onCopyText(transcript.pageTitle.ifBlank { "Transcript" }, allText) }) {
+                        Text("Copy all")
                     }
-                    if (onExportJson != null) {
-                        TextButton(onClick = { onExportJson(transcript) }) { Text("JSON") }
-                    }
+                }
+                if (onExportHtml != null) {
+                    TextButton(onClick = { onExportHtml(transcript) }) { Text("HTML") }
+                }
+                if (onExportJson != null) {
+                    TextButton(onClick = { onExportJson(transcript) }) { Text("JSON") }
                 }
             }
         },

@@ -23,8 +23,10 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.OpenInBrowser
+import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.SwapHoriz
@@ -56,12 +58,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.multiai.browser.data.compare.ArenaOutcome
 import com.multiai.browser.data.compare.CompareMetrics
 import com.multiai.browser.data.compare.CompareSession
 import com.multiai.browser.data.compare.CompareSide
 import com.multiai.browser.data.compare.CompareSideStatus
 import com.multiai.browser.data.compare.SavedCompareRecord
 import com.multiai.browser.data.settings.SavedPrompt
+import com.multiai.browser.data.settings.SystemPersona
 import com.multiai.browser.ui.components.MarkdownMessageView
 import com.multiai.browser.ui.components.MenuBottomInset
 import com.multiai.browser.ui.components.PromptLibraryDialog
@@ -78,6 +82,8 @@ fun CompareDialog(
     openProviderIds: List<String> = emptyList(),
     savedPrompts: List<SavedPrompt> = emptyList(),
     compareHistory: List<SavedCompareRecord> = emptyList(),
+    activePersona: SystemPersona? = null,
+    votedOutcome: ArenaOutcome? = null,
     prompt: String,
     leftProviderId: String?,
     rightProviderId: String?,
@@ -89,9 +95,13 @@ fun CompareDialog(
     onSelectRight: (String) -> Unit,
     onToggleStartFresh: (Boolean) -> Unit = {},
     onSwapSides: () -> Unit = {},
+    onCyclePersona: () -> Unit = {},
     onCopyAnswer: (label: String, text: String) -> Unit = { _, _ -> },
     onJumpToTab: (String) -> Unit = {},
     onAskJudge: (String) -> Unit = {},
+    onVoteOutcome: (ArenaOutcome) -> Unit = {},
+    onOpenLeaderboard: () -> Unit = {},
+    onExportHtml: () -> Unit = {},
     onRestoreHistory: (SavedCompareRecord) -> Unit = {},
     onClearHistory: () -> Unit = {},
     aftercare: String,
@@ -137,6 +147,15 @@ fun CompareDialog(
                         fontWeight = FontWeight.SemiBold
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = onOpenLeaderboard,
+                            enabled = !isComparing
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.EmojiEvents,
+                                contentDescription = "Arena leaderboard"
+                            )
+                        }
                         if (compareHistory.isNotEmpty()) {
                             TextButton(
                                 onClick = { showHistoryPicker = true },
@@ -282,68 +301,164 @@ fun CompareDialog(
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "Start fresh chat in both tabs",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Switch(
-                        checked = startFresh,
-                        onCheckedChange = onToggleStartFresh,
-                        enabled = !isComparing
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Button(
-                        onClick = onStart,
-                        enabled = !isComparing && providers.size >= 2,
-                        modifier = Modifier.weight(1f)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        if (isComparing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp
-                            )
-                            Spacer(modifier = Modifier.size(6.dp))
-                        }
-                        Text(if (isComparing) "Comparing…" else "Send to both")
-                    }
-                    OutlinedButton(
-                        onClick = onSaveDocument,
-                        enabled = session != null && !isComparing,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Save document")
-                    }
-                }
-
-                val canJudge = session != null &&
-                    !isComparing &&
-                    session.left.status == CompareSideStatus.ANSWERED &&
-                    session.right.status == CompareSideStatus.ANSWERED
-                if (canJudge) {
-                    OutlinedButton(
-                        onClick = { showJudgePicker = true },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Gavel,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                        Text(
+                            text = "Start fresh chat in both tabs",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Spacer(modifier = Modifier.size(6.dp))
-                        Text("Ask a 3rd AI to judge & synthesize")
+                        Switch(
+                            checked = startFresh,
+                            onCheckedChange = onToggleStartFresh,
+                            enabled = !isComparing
+                        )
                     }
-                }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        AssistChip(
+                            onClick = onCyclePersona,
+                            enabled = !isComparing,
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Psychology,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = if (activePersona == null || activePersona.instruction.isBlank()) {
+                                        "Persona: Default"
+                                    } else {
+                                        "Persona: ${activePersona.name}"
+                                    },
+                                    maxLines = 1
+                                )
+                            }
+                        )
+                        if (session != null && !isComparing) {
+                            AssistChip(
+                                onClick = {
+                                    onToggleStartFresh(false)
+                                    onPromptChange("")
+                                },
+                                label = { Text("Follow-up in both") }
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = onStart,
+                            enabled = !isComparing && providers.size >= 2,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            if (isComparing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(modifier = Modifier.size(6.dp))
+                            }
+                            Text(if (isComparing) "Comparing…" else "Send to both")
+                        }
+                        OutlinedButton(
+                            onClick = onSaveDocument,
+                            enabled = session != null && !isComparing,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Save MD")
+                        }
+                        OutlinedButton(
+                            onClick = onExportHtml,
+                            enabled = session != null && !isComparing
+                        ) {
+                            Text("HTML")
+                        }
+                    }
+
+                    val canJudge = session != null &&
+                        !isComparing &&
+                        session.left.status == CompareSideStatus.ANSWERED &&
+                        session.right.status == CompareSideStatus.ANSWERED
+                    if (canJudge) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                AssistChip(
+                                    onClick = { onVoteOutcome(ArenaOutcome.LEFT_WIN) },
+                                    leadingIcon = if (votedOutcome == ArenaOutcome.LEFT_WIN) {
+                                        {
+                                            Icon(
+                                                Icons.Rounded.CheckCircle,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    } else null,
+                                    label = { Text("${session!!.left.providerLabel} wins", maxLines = 1) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                AssistChip(
+                                    onClick = { onVoteOutcome(ArenaOutcome.TIE) },
+                                    leadingIcon = if (votedOutcome == ArenaOutcome.TIE) {
+                                        {
+                                            Icon(
+                                                Icons.Rounded.CheckCircle,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    } else null,
+                                    label = { Text("Tie", maxLines = 1) }
+                                )
+                                AssistChip(
+                                    onClick = { onVoteOutcome(ArenaOutcome.RIGHT_WIN) },
+                                    leadingIcon = if (votedOutcome == ArenaOutcome.RIGHT_WIN) {
+                                        {
+                                            Icon(
+                                                Icons.Rounded.CheckCircle,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    } else null,
+                                    label = { Text("${session!!.right.providerLabel} wins", maxLines = 1) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { showJudgePicker = true },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Gavel,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.size(6.dp))
+                                Text("Ask a 3rd AI to judge & synthesize")
+                            }
+                        }
+                    }
 
                 Text(
                     text = aftercare,

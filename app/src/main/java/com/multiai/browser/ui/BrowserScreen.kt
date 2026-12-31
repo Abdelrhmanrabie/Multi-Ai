@@ -124,6 +124,7 @@ import com.multiai.browser.ui.components.AboutDialog
 import com.multiai.browser.ui.components.ActiveServiceRow
 import com.multiai.browser.ui.components.ActiveServicesDialog
 import com.multiai.browser.ui.components.AiHubStyleAppBar
+import com.multiai.browser.ui.components.ArenaLeaderboardDialog
 import com.multiai.browser.ui.components.BroadcastResultsDialog
 import com.multiai.browser.ui.components.CaptureLedgerDialog
 import com.multiai.browser.ui.components.DiagnosticRecordingBanner
@@ -136,6 +137,7 @@ import com.multiai.browser.ui.components.PromptQueueDialog
 import com.multiai.browser.ui.components.ProviderDrawerSheet
 import com.multiai.browser.ui.components.ProviderStatusDialog
 import com.multiai.browser.ui.components.QuickSendBar
+import com.multiai.browser.ui.components.QuickSendTargetOption
 import com.multiai.browser.ui.components.TranscriptReaderDialog
 import com.multiai.browser.ui.ProviderManageScreen
 import androidx.compose.ui.graphics.Color
@@ -157,6 +159,9 @@ fun BrowserScreen(
     val keptLightHosts by viewModel.keptLightHosts.collectAsState()
     val compressionSettings by viewModel.compressionSettings.collectAsState()
     val compareHistory by viewModel.compareHistory.collectAsState()
+    val arenaStandings by viewModel.arenaStandings.collectAsState()
+    val arenaTotalVotes by viewModel.arenaTotalVotes.collectAsState()
+    val activePersona by viewModel.activePersona.collectAsState()
     // r377: the sentence left on screen by the last save that lost pages, held in the view model so a rotation keeps it.
     val captureNotice by viewModel.captureNotice.collectAsState()
     // r274: the reading size and the keep-alive cap, for the settings rows.
@@ -350,7 +355,8 @@ fun BrowserScreen(
         uiState.manualCaptureIntent,
         activeCooldownLabel,
         orderedTabs.size,
-        activeTab.customLabel
+        activeTab.customLabel,
+        displaySettings.appLanguage
     ) {
         ShellOverflow.entries(
             ShellMenuContext(
@@ -363,7 +369,8 @@ fun BrowserScreen(
                 manualCaptureLabel = CaptureIntentRules.menuLabel(uiState.manualCaptureIntent),
                 cooldownLabel = activeCooldownLabel,
                 canCloseSlot = orderedTabs.size > 1,
-                slotLabel = activeTab.customLabel
+                slotLabel = activeTab.customLabel,
+                appLanguage = displaySettings.appLanguage
             )
         )
     }
@@ -410,6 +417,7 @@ fun BrowserScreen(
             ShellAction.DELETE_TOPIC -> viewModel.deleteTopic(uiState.activeTopicId)
             ShellAction.ACTIVE_SERVICES -> showActiveServices = true
             ShellAction.PROVIDER_STATUS -> showProviderStatus = true
+            ShellAction.ARENA_LEADERBOARD -> viewModel.openArenaLeaderboard()
             ShellAction.CAPTURE_LOG -> showCaptureLedger = true
             ShellAction.COOLDOWN -> {
                 if (activeCooldownLabel != null) {
@@ -442,7 +450,10 @@ fun BrowserScreen(
                         tabId = tab.tabId,
                         label = tab.customLabel,
                         providerLabel = tab.provider.label,
-                        isActive = tab.tabId == uiState.activeTabId
+                        isActive = tab.tabId == uiState.activeTabId,
+                        inRam = tab.tabId in uiState.activePoolTabIds,
+                        contextChars = tab.liveContextCharCount,
+                        isDesktopMode = tab.isDesktopMode
                     )
                 },
                 onSelect = { tabId ->
@@ -457,6 +468,7 @@ fun BrowserScreen(
                         .forEach { viewModel.removeAccountSlot(it) }
                     viewModel.selectTab(keepTabId)
                 },
+                onTrimBackgroundTabs = viewModel::trimBackgroundWebViews,
                 // r390: the list of open services is where a person looks to open another one.
                 onAddAccount = {
                     showActiveServices = false
@@ -531,7 +543,17 @@ fun BrowserScreen(
                     if (savedPrompts.none { it.id == prompt.id }) {
                         viewModel.saveSavedPrompts(savedPrompts + prompt)
                     }
-                }
+                },
+                onUpdatePrompts = viewModel::saveSavedPrompts
+            )
+        }
+
+        if (uiState.showArenaLeaderboardDialog) {
+            ArenaLeaderboardDialog(
+                standings = arenaStandings,
+                totalVotes = arenaTotalVotes,
+                onReset = viewModel::resetArenaStats,
+                onDismiss = viewModel::dismissArenaLeaderboard
             )
         }
 
@@ -576,6 +598,8 @@ fun BrowserScreen(
                     onCopy = { label, text ->
                         viewModel.copyTextToClipboard(label, text, "Copied answer from $label")
                     },
+                    onExportHtml = viewModel::exportBroadcastRunAsHtml,
+                    onExportJson = viewModel::exportBroadcastRunAsJson,
                     onJumpToTab = viewModel::jumpToCompareTab,
                     onDismiss = viewModel::dismissBroadcastResultsDialog
                 )
@@ -647,6 +671,7 @@ fun BrowserScreen(
                                 loadingProgress = activeTab.progress,
                                 accentColor = shellAccent,
                                 entries = shellEntries,
+                                appLanguage = displaySettings.appLanguage,
                                 onMenu = { isProviderDrawerOpen = true },
                                 onOpenActiveServices = { showActiveServices = true },
                                 onAction = onShellAction
@@ -842,15 +867,29 @@ fun BrowserScreen(
                 }
 
                 if (uiState.quickSendBarOpen) {
+                    val selectedTargets = uiState.quickSendSelectedTabIds
+                    val targetOptions = orderedTabs
+                        .filter { it.provider.id.isNotBlank() }
+                        .map { tab ->
+                            QuickSendTargetOption(
+                                tabId = tab.tabId,
+                                label = tab.customLabel,
+                                selected = selectedTargets.isEmpty() || tab.tabId in selectedTargets
+                            )
+                        }
                     QuickSendBar(
                         prompt = uiState.quickSendPrompt,
                         activeLabel = activeTab.customLabel,
                         openTabCount = orderedTabs.size,
+                        targetOptions = targetOptions,
+                        activePersona = activePersona,
                         isSending = uiState.isComparing || !uiState.compressionStatusMessage.isNullOrBlank(),
                         onPromptChange = viewModel::setQuickSendPrompt,
                         onSendActive = viewModel::sendQuickPromptToActiveTab,
                         onSendCompare = viewModel::openCompareWithQuickPrompt,
                         onSendBroadcastAll = viewModel::broadcastQuickPrompt,
+                        onToggleTarget = viewModel::toggleQuickSendTarget,
+                        onCyclePersona = viewModel::cycleSystemPersona,
                         onOpenTemplates = { showPromptLibrary = true },
                         onClose = viewModel::toggleQuickSendBar,
                         modifier = Modifier
@@ -1008,6 +1047,8 @@ fun BrowserScreen(
             openProviderIds = orderedTabs.map { it.provider.id },
             savedPrompts = savedPrompts,
             compareHistory = compareHistory,
+            activePersona = activePersona,
+            votedOutcome = uiState.compareVotedOutcome,
             prompt = uiState.comparePrompt,
             leftProviderId = uiState.compareLeftProviderId,
             rightProviderId = uiState.compareRightProviderId,
@@ -1019,11 +1060,15 @@ fun BrowserScreen(
             onSelectRight = { providerId -> viewModel.selectCompareProvider(false, providerId) },
             onToggleStartFresh = viewModel::setCompareStartFresh,
             onSwapSides = viewModel::swapCompareProviders,
+            onCyclePersona = viewModel::cycleSystemPersona,
             onCopyAnswer = { label, text ->
                 viewModel.copyTextToClipboard(label, text, "Copied answer from $label")
             },
             onJumpToTab = viewModel::jumpToCompareTab,
             onAskJudge = viewModel::askJudgeOnComparison,
+            onVoteOutcome = viewModel::voteCompareOutcome,
+            onOpenLeaderboard = viewModel::openArenaLeaderboard,
+            onExportHtml = viewModel::exportComparisonAsHtml,
             onRestoreHistory = viewModel::restoreCompareFromHistory,
             onClearHistory = viewModel::clearCompareHistory,
             aftercare = com.multiai.browser.data.compare.CompareRules.aftercareSentence(

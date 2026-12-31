@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.FindInPage
 import androidx.compose.material.icons.rounded.FormatListNumbered
@@ -80,6 +81,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.multiai.browser.data.settings.AppLanguage
 import com.multiai.browser.model.ShellAction
 import com.multiai.browser.model.ShellGroup
 import com.multiai.browser.model.ShellMenuEntry
@@ -107,6 +109,7 @@ fun AiHubStyleAppBar(
     loadingProgress: Int,
     accentColor: Color,
     entries: List<ShellMenuEntry>,
+    appLanguage: AppLanguage = AppLanguage.ENGLISH,
     onMenu: () -> Unit,
     onOpenActiveServices: () -> Unit,
     onAction: (ShellMenuEntry) -> Unit,
@@ -202,6 +205,7 @@ fun AiHubStyleAppBar(
     if (expanded) {
         ShellMenuSheet(
             entries = entries,
+            appLanguage = appLanguage,
             onDismiss = { expanded = false },
             onAction = { entry ->
                 expanded = false
@@ -245,6 +249,7 @@ internal fun shellIcon(entry: ShellMenuEntry): ImageVector = when (entry.action)
     ShellAction.DELETE_TOPIC -> Icons.Rounded.Delete
     ShellAction.ACTIVE_SERVICES -> Icons.Rounded.Apps
     ShellAction.PROVIDER_STATUS -> Icons.Rounded.Schedule
+    ShellAction.ARENA_LEADERBOARD -> Icons.Rounded.EmojiEvents
     ShellAction.CAPTURE_LOG -> Icons.Rounded.ListAlt
     ShellAction.COOLDOWN -> Icons.Rounded.Schedule
     ShellAction.SAVED_BRIEFS -> Icons.Rounded.History

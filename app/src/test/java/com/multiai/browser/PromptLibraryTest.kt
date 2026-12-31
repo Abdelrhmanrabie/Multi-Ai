@@ -95,6 +95,23 @@ class PromptLibraryTest {
     }
 
     @Test
+    fun categoryAndPinnedStateRoundTripThroughCodec() {
+        val prompts = listOf(
+            SavedPrompt(
+                id = "p_pinned",
+                title = "Refactor helper",
+                text = "Simplify this function.",
+                category = "Coding",
+                pinned = true
+            )
+        )
+        val decoded = PromptLibraryCodec.decode(PromptLibraryCodec.encode(prompts))
+        assertEquals(prompts, decoded)
+        assertEquals("Coding", decoded[0].category)
+        assertTrue(decoded[0].pinned)
+    }
+
+    @Test
     fun theInsertScriptCarriesTheSeparatorAndTheAppendFlag() {
         // The script is the only thing that touches the page, so the two values the append rule needs are
         // asserted in it: the separator, JSON-quoted exactly as the codec would quote it, and the flag on.

@@ -51,7 +51,10 @@ data class ActiveServiceRow(
     val tabId: String,
     val label: String,
     val providerLabel: String,
-    val isActive: Boolean
+    val isActive: Boolean,
+    val inRam: Boolean = false,
+    val contextChars: Int = 0,
+    val isDesktopMode: Boolean = false
 )
 
 /**
@@ -67,6 +70,7 @@ fun ActiveServicesDialog(
     onSelect: (String) -> Unit,
     onClose: (String) -> Unit,
     onCloseOthers: (String) -> Unit,
+    onTrimBackgroundTabs: () -> Unit = {},
     /**
      * r390: the second way in to another account tab. This dialog is the list of open services, so it is where a
      * person looks to open one more; the menu carries the first way in.
@@ -74,9 +78,23 @@ fun ActiveServicesDialog(
     onAddAccount: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val inRamCount = rows.count { it.inRam }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Open services") },
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Open services (${rows.size})")
+                if (inRamCount > 1) {
+                    TextButton(onClick = onTrimBackgroundTabs) {
+                        Text("Free RAM ($inRamCount)")
+                    }
+                }
+            }
+        },
         text = {
             Column(
                 modifier = Modifier
@@ -112,10 +130,21 @@ fun ActiveServicesDialog(
                                 style = MaterialTheme.typography.bodyLarge,
                                 fontWeight = if (row.isActive) FontWeight.SemiBold else FontWeight.Normal
                             )
+                            val statusParts = buildList {
+                                add(row.providerLabel)
+                                if (row.isActive) add("on screen")
+                                add(if (row.inRam) "in RAM" else "parked")
+                                if (row.contextChars > 0) add(formatCharCount(row.contextChars))
+                                if (row.isDesktopMode) add("Desktop")
+                            }
                             Text(
-                                text = if (row.isActive) "${row.providerLabel} · on screen" else row.providerLabel,
+                                text = statusParts.joinToString(" · "),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (row.inRam && !row.isActive) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
                             )
                         }
                         if (rows.size > 1) {

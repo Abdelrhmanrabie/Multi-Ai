@@ -85,6 +85,7 @@ class ShellOverflowTest {
         ShellAction.DELETE_TOPIC to "deleteTopic",
         ShellAction.ADD_ACCOUNT to "openAddAccountDialog",
         ShellAction.PROVIDER_STATUS to "ProviderStatusDialog",
+        ShellAction.ARENA_LEADERBOARD to "openArenaLeaderboard",
         ShellAction.SAVED_BRIEFS to "openSavedBriefsArchive",
         ShellAction.MEMORY to "MemoryDialog",
         ShellAction.COPY_CHAT_URL to "copyActiveChatUrl",

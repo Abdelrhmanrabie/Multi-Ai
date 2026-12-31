@@ -1,5 +1,6 @@
 package com.multiai.browser.ui.components
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -7,12 +8,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.FilledTonalIconButton
@@ -26,25 +30,41 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.multiai.browser.data.settings.SystemPersona
+
+data class QuickSendTargetOption(
+    val tabId: String,
+    val label: String,
+    val selected: Boolean
+)
 
 /**
- * ChatHub-style universal quick composer bar: type once and dispatch to the active tab,
- * open Compare with the prompt, or broadcast to all open AI tabs.
+ * ChatHub / Open WebUI style universal quick composer bar:
+ * type once, pick an optional system persona prefix, choose target tabs, and dispatch
+ * to the active tab, Compare, or targeted Broadcast.
  */
 @Composable
 fun QuickSendBar(
     prompt: String,
     activeLabel: String,
     openTabCount: Int,
+    targetOptions: List<QuickSendTargetOption> = emptyList(),
+    activePersona: SystemPersona? = null,
     isSending: Boolean,
     onPromptChange: (String) -> Unit,
     onSendActive: () -> Unit,
     onSendCompare: () -> Unit,
     onSendBroadcastAll: () -> Unit,
+    onToggleTarget: (String) -> Unit = {},
+    onCyclePersona: () -> Unit = {},
     onOpenTemplates: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val selectedCount = targetOptions.count { it.selected }.let { count ->
+        if (targetOptions.isEmpty()) openTabCount else count
+    }
+
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -59,6 +79,33 @@ fun QuickSendBar(
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            if (targetOptions.size > 1) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    targetOptions.forEach { target ->
+                        AssistChip(
+                            onClick = { onToggleTarget(target.tabId) },
+                            leadingIcon = if (target.selected) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            } else null,
+                            label = { Text(target.label, maxLines = 1) }
+                        )
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -74,7 +121,7 @@ fun QuickSendBar(
                 OutlinedTextField(
                     value = prompt,
                     onValueChange = onPromptChange,
-                    placeholder = { Text("Quick prompt to $activeLabel or all…") },
+                    placeholder = { Text("Quick prompt to $activeLabel or selected…") },
                     maxLines = 3,
                     modifier = Modifier.weight(1f)
                 )
@@ -97,11 +144,34 @@ fun QuickSendBar(
                     )
                 }
             }
+
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                AssistChip(
+                    onClick = onCyclePersona,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Psychology,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = if (activePersona == null || activePersona.instruction.isBlank()) {
+                                "Persona: Default"
+                            } else {
+                                "Persona: ${activePersona.name}"
+                            },
+                            maxLines = 1
+                        )
+                    }
+                )
                 AssistChip(
                     onClick = onSendCompare,
                     enabled = prompt.isNotBlank() && !isSending,
@@ -116,7 +186,7 @@ fun QuickSendBar(
                 )
                 AssistChip(
                     onClick = onSendBroadcastAll,
-                    enabled = prompt.isNotBlank() && openTabCount > 1 && !isSending,
+                    enabled = prompt.isNotBlank() && selectedCount > 0 && !isSending,
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Rounded.Groups,
@@ -124,7 +194,7 @@ fun QuickSendBar(
                             modifier = Modifier.size(16.dp)
                         )
                     },
-                    label = { Text("Ask all ($openTabCount)") }
+                    label = { Text("Ask selected ($selectedCount)") }
                 )
             }
         }

@@ -1,16 +1,21 @@
 package com.multiai.browser.ui.components
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -20,67 +25,80 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import com.multiai.browser.data.export.MarkdownParser
+import com.multiai.browser.data.export.RichMdBlock
 
-private sealed interface MessageSegment {
-    data class Heading(val text: String) : MessageSegment
-    data class Prose(val text: String) : MessageSegment
-    data class Code(val language: String, val code: String) : MessageSegment
-}
+private val INLINE_TOKEN = Regex(
+    "(`[^`]+`)|(\\*\\*[^*]+\\*\\*)|(\\*[^*\\n]+\\*)|(\\[([^\\]]+)\\]\\(([^)]+)\\))"
+)
 
-private fun parseMessageSegments(markdown: String): List<MessageSegment> {
-    val out = ArrayList<MessageSegment>()
-    val prose = StringBuilder()
-    val code = StringBuilder()
-    var inCode = false
-    var lang = ""
-
-    fun flushProse() {
-        if (prose.isNotBlank()) {
-            out.add(MessageSegment.Prose(prose.toString().trim()))
+private fun renderInlineMarkdown(
+    source: String,
+    codeBg: Color,
+    linkColor: Color
+): AnnotatedString = buildAnnotatedString {
+    var cursor = 0
+    for (match in INLINE_TOKEN.findAll(source)) {
+        if (match.range.first > cursor) {
+            append(source.substring(cursor, match.range.first))
         }
-        prose.setLength(0)
-    }
-
-    for (raw in markdown.split("\n")) {
-        val trimmed = raw.trim()
-        if (trimmed.startsWith("```")) {
-            if (!inCode) {
-                flushProse()
-                inCode = true
-                lang = trimmed.removePrefix("```").trim()
-                code.setLength(0)
-            } else {
-                out.add(MessageSegment.Code(lang.ifBlank { "code" }, code.toString().trimEnd()))
-                inCode = false
-                lang = ""
+        val codeGroup = match.groups[1]?.value
+        val boldGroup = match.groups[2]?.value
+        val italicGroup = match.groups[3]?.value
+        val linkGroup = match.groups[4]?.value
+        when {
+            codeGroup != null -> {
+                pushStyle(
+                    SpanStyle(
+                        fontFamily = FontFamily.Monospace,
+                        background = codeBg
+                    )
+                )
+                append(codeGroup.substring(1, codeGroup.length - 1))
+                pop()
             }
-            continue
+            boldGroup != null -> {
+                pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
+                append(boldGroup.substring(2, boldGroup.length - 2))
+                pop()
+            }
+            italicGroup != null -> {
+                pushStyle(SpanStyle(fontStyle = FontStyle.Italic))
+                append(italicGroup.substring(1, italicGroup.length - 1))
+                pop()
+            }
+            linkGroup != null -> {
+                val label = match.groups[5]?.value.orEmpty()
+                pushStyle(
+                    SpanStyle(
+                        color = linkColor,
+                        textDecoration = TextDecoration.Underline
+                    )
+                )
+                append(label)
+                pop()
+            }
         }
-        if (inCode) {
-            code.append(raw).append('\n')
-        } else if (trimmed.startsWith("#")) {
-            flushProse()
-            out.add(MessageSegment.Heading(trimmed.trimStart('#').trim()))
-        } else if (trimmed.isEmpty()) {
-            flushProse()
-        } else {
-            if (prose.isNotEmpty()) prose.append('\n')
-            prose.append(raw)
-        }
+        cursor = match.range.last + 1
     }
-    if (inCode && code.isNotEmpty()) {
-        out.add(MessageSegment.Code(lang.ifBlank { "code" }, code.toString().trimEnd()))
+    if (cursor < source.length) {
+        append(source.substring(cursor))
     }
-    flushProse()
-    return out
 }
 
 /**
- * Renders AI Markdown answers with styled headings, prose, and fenced code blocks
- * featuring a language header and one-tap Copy Code button (LobeChat / Open WebUI style).
+ * Rich in-app Markdown renderer (LobeChat / Open WebUI style):
+ * supports headings, inline bold/italic/code/links, blockquotes, math blocks,
+ * horizontally scrollable tables, horizontal rules, and code blocks with 1-tap Copy.
  */
 @Composable
 fun MarkdownMessageView(
@@ -88,25 +106,115 @@ fun MarkdownMessageView(
     onCopyCode: (language: String, code: String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val segments = remember(text) { parseMessageSegments(text) }
+    val blocks = remember(text) { MarkdownParser.parse(text) }
+    val inlineCodeBg = MaterialTheme.colorScheme.surfaceContainerHighest
+    val linkColor = MaterialTheme.colorScheme.primary
+
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        segments.forEach { seg ->
-            when (seg) {
-                is MessageSegment.Heading -> Text(
-                    text = seg.text,
-                    style = MaterialTheme.typography.titleSmall,
+        blocks.forEach { block ->
+            when (block) {
+                is RichMdBlock.Heading -> Text(
+                    text = block.text,
+                    style = if (block.level <= 2) {
+                        MaterialTheme.typography.titleMedium
+                    } else {
+                        MaterialTheme.typography.titleSmall
+                    },
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                is MessageSegment.Prose -> Text(
-                    text = seg.text,
+
+                is RichMdBlock.Prose -> Text(
+                    text = remember(block.text, inlineCodeBg, linkColor) {
+                        renderInlineMarkdown(block.text, inlineCodeBg, linkColor)
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                is MessageSegment.Code -> Surface(
+
+                is RichMdBlock.Quote -> Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = remember(block.text, inlineCodeBg, linkColor) {
+                            renderInlineMarkdown(block.text, inlineCodeBg, linkColor)
+                        },
+                        style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                    )
+                }
+
+                is RichMdBlock.MathBlock -> Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = block.expression,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                    )
+                }
+
+                is RichMdBlock.Table -> Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .horizontalScroll(rememberScrollState())
+                            .width(IntrinsicSize.Max)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            block.headers.forEach { header ->
+                                Text(
+                                    text = header,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.width(120.dp)
+                                )
+                            }
+                        }
+                        block.rows.forEach { row ->
+                            HorizontalDivider()
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                row.forEach { cell ->
+                                    Text(
+                                        text = cell,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.width(120.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                RichMdBlock.Rule -> HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+
+                is RichMdBlock.Code -> Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHighest,
                     modifier = Modifier.fillMaxWidth()
@@ -120,12 +228,12 @@ fun MarkdownMessageView(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = seg.language,
+                                text = block.language,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary
                             )
                             IconButton(
-                                onClick = { onCopyCode(seg.language, seg.code) },
+                                onClick = { onCopyCode(block.language, block.code) },
                                 modifier = Modifier.size(28.dp)
                             ) {
                                 Icon(
@@ -136,7 +244,7 @@ fun MarkdownMessageView(
                             }
                         }
                         Text(
-                            text = seg.code,
+                            text = block.code,
                             style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                             modifier = Modifier
                                 .fillMaxWidth()

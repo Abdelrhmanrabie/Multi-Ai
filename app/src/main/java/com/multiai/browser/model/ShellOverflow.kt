@@ -55,6 +55,7 @@ enum class ShellAction {
     ADD_ACCOUNT,
     ACTIVE_SERVICES,
     PROVIDER_STATUS,
+    ARENA_LEADERBOARD,
     CAPTURE_LOG,
     COOLDOWN,
     SAVED_BRIEFS,
@@ -137,7 +138,9 @@ data class ShellMenuContext(
      * r355: whether sharing a conversation as a public link is turned on. Off by default, and while it is off the
      * menu entry is not drawn at all - not drawn greyed out, not drawn and then refused: absent.
      */
-    val shareEnabled: Boolean = false
+    val shareEnabled: Boolean = false,
+    val appLanguage: com.multiai.browser.data.settings.AppLanguage =
+        com.multiai.browser.data.settings.AppLanguage.ENGLISH
 )
 
 object ShellOverflow {
@@ -170,82 +173,84 @@ object ShellOverflow {
      * the screen: nothing here is a new capability, which is the point of the round.
      */
     fun entries(context: ShellMenuContext = ShellMenuContext()): List<ShellMenuEntry> {
+        fun tr(en: String, ar: String): String =
+            if (context.appLanguage == com.multiai.browser.data.settings.AppLanguage.ARABIC) ar else en
         val out = mutableListOf<ShellMenuEntry>()
 
         // ── the page ─────────────────────────────────────────────────────────
         out += ShellMenuEntry(
             ShellAction.RELOAD,
-            if (context.isBusy) "Stop loading" else "Reload",
+            if (context.isBusy) tr("Stop loading", "إيقاف التحميل") else tr("Reload", "إعادة تحميل"),
             ShellGroup.PAGE,
             "reload"
         )
-        out += ShellMenuEntry(ShellAction.BACK, "Back", ShellGroup.PAGE, "back")
-        out += ShellMenuEntry(ShellAction.FORWARD, "Forward", ShellGroup.PAGE, "forward")
-        out += ShellMenuEntry(ShellAction.SCROLL_TO_TOP, "Scroll to top", ShellGroup.PAGE, "up")
-        out += ShellMenuEntry(ShellAction.SCROLL_TO_BOTTOM, "Scroll to bottom", ShellGroup.PAGE, "down")
-        out += ShellMenuEntry(ShellAction.FIND_IN_PAGE, "Find in page", ShellGroup.PAGE, "find")
-        out += ShellMenuEntry(ShellAction.LIVE_OUTLINE, "Chat outline", ShellGroup.PAGE, "outline")
-        out += ShellMenuEntry(ShellAction.HOME, "Back to provider home", ShellGroup.PAGE, "home")
-        out += ShellMenuEntry(ShellAction.DESKTOP_VIEW, "Desktop site", ShellGroup.PAGE, "desktop")
-        out += ShellMenuEntry(ShellAction.KEEP_LIGHT, "Keep this site light", ShellGroup.PAGE, "light")
+        out += ShellMenuEntry(ShellAction.BACK, tr("Back", "رجوع"), ShellGroup.PAGE, "back")
+        out += ShellMenuEntry(ShellAction.FORWARD, tr("Forward", "تقدّم"), ShellGroup.PAGE, "forward")
+        out += ShellMenuEntry(ShellAction.SCROLL_TO_TOP, tr("Scroll to top", "أعلى الصفحة"), ShellGroup.PAGE, "up")
+        out += ShellMenuEntry(ShellAction.SCROLL_TO_BOTTOM, tr("Scroll to bottom", "أسفل الصفحة"), ShellGroup.PAGE, "down")
+        out += ShellMenuEntry(ShellAction.FIND_IN_PAGE, tr("Find in page", "بحث في الصفحة"), ShellGroup.PAGE, "find")
+        out += ShellMenuEntry(ShellAction.LIVE_OUTLINE, tr("Chat outline", "فهرس المحادثة"), ShellGroup.PAGE, "outline")
+        out += ShellMenuEntry(ShellAction.HOME, tr("Back to provider home", "رئيسية المزود"), ShellGroup.PAGE, "home")
+        out += ShellMenuEntry(ShellAction.DESKTOP_VIEW, tr("Desktop site", "وضع سطح المكتب"), ShellGroup.PAGE, "desktop")
+        out += ShellMenuEntry(ShellAction.KEEP_LIGHT, tr("Keep this site light", "إبقاء الموقع فاتحاً"), ShellGroup.PAGE, "light")
 
         // ── what this app is for ─────────────────────────────────────────────
         out += ShellMenuEntry(
             ShellAction.QUICK_SEND,
-            "Quick send bar",
+            tr("Quick send bar", "شريط الإرسال السريع"),
             ShellGroup.CHAT,
             "quickSend"
         )
         out += ShellMenuEntry(
             ShellAction.PROMPT_LIBRARY,
-            "Prompt templates",
+            tr("Prompt templates", "مكتبة القوالب"),
             ShellGroup.CHAT,
             "prompts"
         )
         out += ShellMenuEntry(
             ShellAction.PROMPT_QUEUE,
-            "Prompt queue",
+            tr("Prompt queue", "طابور الأوامر"),
             ShellGroup.CHAT,
             "queue"
         )
         out += ShellMenuEntry(
             ShellAction.COPY_LAST_REPLY,
-            "Copy last reply",
+            tr("Copy last reply", "نسخ آخر رد"),
             ShellGroup.CHAT,
             "copyReply",
             enabled = !context.isBusy
         )
         out += ShellMenuEntry(
             ShellAction.SUMMARIZE,
-            "Summarize this chat",
+            tr("Summarize this chat", "تلخيص المحادثة"),
             ShellGroup.CHAT,
             "summarize",
             enabled = !context.isBusy
         )
         out += ShellMenuEntry(
             ShellAction.SAVE_MARKDOWN,
-            "Save this chat as Markdown",
+            tr("Save this chat as Markdown", "حفظ كـ Markdown"),
             ShellGroup.CHAT,
             "save",
             enabled = !context.isBusy
         )
         out += ShellMenuEntry(
             ShellAction.BULK_EXPORT,
-            "Export every saved chat (.zip)",
+            tr("Export every saved chat (.zip)", "تصدير كل المحادثات (.zip)"),
             ShellGroup.CHAT,
             "exportAll",
             enabled = !context.isBusy
         )
         out += ShellMenuEntry(
             ShellAction.CHAT_IMAGE,
-            "Save this chat as an image",
+            tr("Save this chat as an image", "حفظ كصورة"),
             ShellGroup.CHAT,
             "chatImage",
             enabled = !context.isBusy
         )
         out += ShellMenuEntry(
             ShellAction.BROADCAST,
-            "Ask every open AI the same question",
+            tr("Ask every open AI the same question", "اسأل جميع النماذج المفتوحة"),
             ShellGroup.CHAT,
             "broadcast",
             enabled = !context.isBusy
@@ -273,7 +278,7 @@ object ShellOverflow {
         )
         out += ShellMenuEntry(
             ShellAction.COMPARE,
-            "Compare two tabs",
+            tr("Compare two tabs", "مقارنة نموذجين"),
             ShellGroup.CHAT,
             "compare",
             enabled = !context.isBusy
@@ -336,9 +341,10 @@ object ShellOverflow {
         )
 
         // ── the one status list ──────────────────────────────────────────────
-        out += ShellMenuEntry(ShellAction.ACTIVE_SERVICES, "Active services", ShellGroup.STATE, "apps")
-        out += ShellMenuEntry(ShellAction.PROVIDER_STATUS, "Provider status", ShellGroup.STATE, "status")
-        out += ShellMenuEntry(ShellAction.CAPTURE_LOG, "Capture route log", ShellGroup.STATE, "captureLog")
+        out += ShellMenuEntry(ShellAction.ACTIVE_SERVICES, tr("Active services", "التابات النشطة"), ShellGroup.STATE, "apps")
+        out += ShellMenuEntry(ShellAction.PROVIDER_STATUS, tr("Provider status", "حالة المزودين"), ShellGroup.STATE, "status")
+        out += ShellMenuEntry(ShellAction.ARENA_LEADERBOARD, tr("Arena leaderboard", "ترتيب النماذج (Arena)"), ShellGroup.STATE, "leaderboard")
+        out += ShellMenuEntry(ShellAction.CAPTURE_LOG, tr("Capture route log", "سجل الالتقاط"), ShellGroup.STATE, "captureLog")
         out += ShellMenuEntry(
             ShellAction.COOLDOWN,
             context.cooldownLabel?.let { "Clear cooldown ($it)" } ?: "Mark account cooldown (5h)",
@@ -360,7 +366,7 @@ object ShellOverflow {
         out += ShellMenuEntry(ShellAction.OPEN_EXTERNAL, "Open in external browser", ShellGroup.LIBRARY, "external")
 
         // ── theirs ───────────────────────────────────────────────────────────
-        out += ShellMenuEntry(ShellAction.SETTINGS, "Settings", ShellGroup.THEIRS, "settings")
+        out += ShellMenuEntry(ShellAction.SETTINGS, tr("Settings", "الإعدادات"), ShellGroup.THEIRS, "settings")
         out += ShellMenuEntry(
             ShellAction.CLEAR_SITE_DATA,
             "Clear site data for this tab",
