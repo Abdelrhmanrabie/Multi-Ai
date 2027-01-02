@@ -165,10 +165,13 @@ object McpContent {
                         val resource = block.optJSONObject("resource")
                         val text = resource?.optString("text").orEmpty()
                         val uri = resource?.optString("uri").orEmpty()
+                        val blob = resource?.optString("blob").orEmpty()
                         parts.add(
                             when {
                                 text.isNotBlank() -> text
+                                uri.isNotBlank() && blob.isNotBlank() -> "[resource: " + uri + " (binary, " + blob.length + " base64 chars)]"
                                 uri.isNotBlank() -> "[resource: " + uri + "]"
+                                blob.isNotBlank() -> "[binary resource, " + blob.length + " base64 chars]"
                                 else -> "[resource]"
                             }
                         )
@@ -181,7 +184,16 @@ object McpContent {
                 }
             }
         }
-        val joined = parts.joinToString("\n").ifBlank { if (isError) "The tool reported an error." else "" }
+        // r416: MCP 2025-06-18 servers may answer with structuredContent and no text block. Dropping it
+        // turned a valid tool result into an empty string, which reads like the tool did nothing.
+        val fromBlocks = parts.joinToString("\n")
+        val structured = if (fromBlocks.isBlank()) {
+            result.optJSONObject("structuredContent")?.toString()
+        } else {
+            null
+        }
+        val joined = fromBlocks.ifBlank { structured.orEmpty() }
+            .ifBlank { if (isError) "The tool reported an error." else "" }
         val capped = if (joined.length > MAX_CHARS) {
             joined.take(MAX_CHARS) + "\n… (cut at " + MAX_CHARS + " characters)"
         } else {

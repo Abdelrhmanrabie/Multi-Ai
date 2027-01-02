@@ -16,8 +16,8 @@ android {
         targetSdk = 35
         // r390: the round number is the version code, so two builds can be told apart on a phone without
         // uninstalling either one. Every round from here increments it.
-        versionCode = 415
-        versionName = "1.8.5 (r415)"
+        versionCode = 416
+        versionName = "1.8.6 (r416)"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

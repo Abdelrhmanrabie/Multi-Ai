@@ -2,6 +2,7 @@ package com.multiai.browser.scraper
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
@@ -44,6 +45,8 @@ class StreamableHttpTransport(
     private var currentSessionId: String? = null
     @Volatile
     private var streamJob: Job? = null
+    @Volatile
+    private var closed = false
 
     /** The standing stream must not time out while it waits for a server to speak; the POST client still does. */
     private val streamClient: OkHttpClient by lazy {
@@ -53,6 +56,7 @@ class StreamableHttpTransport(
     override fun sessionId(): String? = currentSessionId
 
     override suspend fun send(message: JSONObject): JSONObject? = withContext(Dispatchers.IO) {
+        if (closed) throw McpException("The MCP connection was closed.")
         val id = McpJson.idOf(message)
         val deferred = id?.let { pending.register(it) }
         try {
@@ -105,7 +109,9 @@ class StreamableHttpTransport(
      * socket open for something the server does not use. A stream that ends or dies fails every waiter rather
      * than leaving each one to time out on its own, which is the difference between a named error and a hang.
      */
+    @Synchronized
     private fun ensureStream() {
+        if (closed) throw McpException("The MCP connection was closed.")
         val existing = streamJob
         if (existing != null && existing.isActive) return
         streamJob = scope.launch {
@@ -135,9 +141,11 @@ class StreamableHttpTransport(
     }
 
     override suspend fun close() {
+        closed = true
         streamJob?.cancel()
         streamJob = null
-        pending.clear()
+        // r416: a waiter must be told the connection closed instead of hanging until its request timeout.
+        pending.failAll(McpException("The MCP connection was closed."))
         scope.cancel()
     }
 }
@@ -157,9 +165,13 @@ class LegacySseTransport(
 ) : McpTransport {
 
     private val pending = McpPendingCalls()
-    private val ready = CompletableDeferred<String>()
+    @Volatile
+    private var ready = CompletableDeferred<String>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile
     private var streamJob: Job? = null
+    @Volatile
+    private var closed = false
 
     /** The stream is long-lived, so its read timeout is infinite; the request timeout is enforced by callers. */
     private val streamClient: OkHttpClient by lazy {
@@ -167,6 +179,7 @@ class LegacySseTransport(
     }
 
     override suspend fun send(message: JSONObject): JSONObject? = withContext(Dispatchers.IO) {
+        if (closed) throw McpException("The MCP connection was closed.")
         startOnce()
         val endpoint = withTimeoutOrNull(timeoutMs) { ready.await() }
             ?: throw McpException("The server did not open its SSE stream in time.")
@@ -196,15 +209,24 @@ class LegacySseTransport(
         }
     }
 
+    @Synchronized
     private fun startOnce() {
-        if (streamJob != null) return
-        streamJob = scope.launch {
-            val request = Request.Builder()
-                .url(url)
-                .get()
-                .header("Accept", "text/event-stream")
-                .build()
+        if (closed) throw McpException("The MCP connection was closed.")
+        val existing = streamJob
+        if (existing != null && existing.isActive) return
+        // r416: a stream that died used to leave streamJob non-null forever, so the next request posted to a
+        // dead endpoint and waited for its timeout. Every new stream gets its own ready signal and clears the
+        // slot in finally when it is the job that owns it.
+        val newReady = CompletableDeferred<String>()
+        ready = newReady
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            val myJob = coroutineContext[Job]
             try {
+                val request = Request.Builder()
+                    .url(url)
+                    .get()
+                    .header("Accept", "text/event-stream")
+                    .build()
                 streamClient.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
                         throw McpException("HTTP " + response.code + " opening the SSE stream.")
@@ -216,18 +238,28 @@ class LegacySseTransport(
                         val line = source.readUtf8Line() ?: break
                         val frame = parser.line(line) ?: continue
                         if (frame.event == "endpoint") {
-                            if (!ready.isCompleted) ready.complete(resolveEndpoint(frame.data))
+                            if (!newReady.isCompleted) newReady.complete(resolveEndpoint(frame.data))
                         } else {
                             McpJson.parse(frame.data)?.let { parsed -> pending.dispatch(parsed) }
                         }
                     }
                 }
-                pending.failAll(McpException("The server closed its SSE stream."))
+                val failure = McpException("The server closed its SSE stream.")
+                pending.failAll(failure)
+                if (!newReady.isCompleted) newReady.completeExceptionally(failure)
+            } catch (cancellation: kotlinx.coroutines.CancellationException) {
+                throw cancellation
             } catch (t: Throwable) {
                 pending.failAll(t)
-                if (!ready.isCompleted) ready.completeExceptionally(t)
+                if (!newReady.isCompleted) newReady.completeExceptionally(t)
+            } finally {
+                synchronized(this@LegacySseTransport) {
+                    if (streamJob === myJob) streamJob = null
+                }
             }
         }
+        streamJob = job
+        job.start()
     }
 
     private fun resolveEndpoint(data: String): String {
@@ -237,9 +269,14 @@ class LegacySseTransport(
     }
 
     override suspend fun close() {
+        closed = true
+        val closing = McpException("The MCP connection was closed.")
+        val signal = ready
+        if (!signal.isCompleted) signal.completeExceptionally(closing)
         streamJob?.cancel()
         streamJob = null
-        pending.clear()
+        pending.failAll(closing)
+        scope.cancel()
     }
 }
 
@@ -296,6 +333,13 @@ class McpClient(
             }
             cursor = result.optString("nextCursor").trim().ifBlank { null }
             if (cursor == null) break
+        }
+        // r416: silently dropping every page after MAX_TOOL_PAGES hid tools from the model. A named refusal
+        // is better than pretending the list was complete.
+        if (cursor != null) {
+            throw McpException(
+                "tools/list did not finish within " + McpJson.MAX_TOOL_PAGES + " pages; the last tool list was incomplete."
+            )
         }
         return tools
     }

@@ -10034,3 +10034,21 @@ R414UrlPrivacyCleanerTest).
 
 Verification: :app:testDebugUnitTest BUILD SUCCESSFUL; :app:assembleDebug BUILD SUCCESSFUL (updated
 SettingsBackupTest/SettingsRestoreTest).
+
+## r416 - MCP structured content, pagination refusal and transport teardown
+
+- **Structured tool results were dropped:** MCP 2025-06-18 servers may return `structuredContent` without
+  a `text` content block. `McpContent.flatten` only read `content`, so a valid result became an empty
+  string. It now falls back to the serialized `structuredContent` when there are no text/block parts
+  (still capped at `MAX_CHARS`), and binary resource blocks keep their URI and size.
+- **Silent truncation of `tools/list`:** `McpClient.listTools` stopped at `MAX_TOOL_PAGES` and returned
+  a partial list as if complete. It now raises a named `McpException` when a `nextCursor` is still present
+  after the page cap.
+- **Waiters hung on close or dead SSE stream:** both transports' `close()` used `pending.clear()`, leaving
+  in-flight callers waiting for their request timeout. They now fail pending waiters with "The MCP
+  connection was closed.", refuse new sends after close, and `LegacySseTransport` resets its `ready`
+  signal and clears `streamJob` in `finally` so a dead stream can reconnect on the next send. Streamable
+  `ensureStream` is synchronized and rethrows cancellation.
+
+Verification: :app:testDebugUnitTest BUILD SUCCESSFUL; :app:assembleDebug BUILD SUCCESSFUL (new
+R416McpRobustnessTest).
