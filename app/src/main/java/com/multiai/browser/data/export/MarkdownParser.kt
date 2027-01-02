@@ -19,6 +19,29 @@ object MarkdownParser {
 
     private val TABLE_SEP = Regex("^\\s*\\|?(?:\\s*:?-{3,}:?\\s*\\|)+\\s*(?::?-{3,}:?\\s*\\|?)?\\s*$")
     private val HR_REGEX = Regex("^\\s*(?:[-*_]){3,}\\s*$")
+    private val TRAILING_HASHES = Regex("\\s+#+\\s*$")
+
+    private data class Fence(val marker: Char, val length: Int, val info: String)
+
+    private fun openingFence(trimmed: String): Fence? {
+        val marker = trimmed.firstOrNull() ?: return null
+        if (marker != '`' && marker != '~') return null
+        var length = 0
+        while (length < trimmed.length && trimmed[length] == marker) length++
+        if (length < 3) return null
+        val info = trimmed.substring(length).trim()
+        // A backtick fence's info string cannot contain a backtick (CommonMark).
+        if (marker == '`' && info.contains('`')) return null
+        return Fence(marker, length, info)
+    }
+
+    private fun isClosingFence(trimmed: String, marker: Char, length: Int): Boolean {
+        if (trimmed.length < length) return false
+        var count = 0
+        while (count < trimmed.length && trimmed[count] == marker) count++
+        if (count < length) return false
+        return trimmed.substring(count).isBlank()
+    }
 
     fun parse(markdown: String): List<RichMdBlock> {
         val out = ArrayList<RichMdBlock>()
@@ -28,6 +51,8 @@ object MarkdownParser {
         val code = StringBuilder()
         var inCode = false
         var codeLang = ""
+        var fenceChar = '`'
+        var fenceLen = 0
         var inMath = false
         val mathBuf = StringBuilder()
         var i = 0
@@ -46,24 +71,31 @@ object MarkdownParser {
             val raw = lines[i]
             val trimmed = raw.trim()
 
-            // Fenced code blocks
-            if (!inMath && trimmed.startsWith("```")) {
-                flushProse()
-                flushQuote()
-                if (!inCode) {
-                    inCode = true
-                    codeLang = trimmed.removePrefix("```").trim()
-                    code.setLength(0)
-                } else {
+            // Fenced code blocks: CommonMark closes a fence only with the same marker, at least the
+            // opening length, and nothing but spaces after it. The old check closed on any line starting
+            // with ``` - including a shorter fence or a ```lang line inside a longer fence - and ignored
+            // tilde fences entirely.
+            if (inCode) {
+                if (isClosingFence(trimmed, fenceChar, fenceLen)) {
                     out.add(RichMdBlock.Code(codeLang.ifBlank { "code" }, code.toString().trimEnd()))
                     inCode = false
+                    fenceLen = 0
                     codeLang = ""
+                } else {
+                    code.append(raw).append('\n')
                 }
                 i++
                 continue
             }
-            if (inCode) {
-                code.append(raw).append('\n')
+            val fence = if (!inMath) openingFence(trimmed) else null
+            if (fence != null) {
+                flushProse()
+                flushQuote()
+                inCode = true
+                fenceChar = fence.marker
+                fenceLen = fence.length
+                codeLang = fence.info
+                code.setLength(0)
                 i++
                 continue
             }
@@ -116,14 +148,19 @@ object MarkdownParser {
                 continue
             }
 
-            // Headings
+            // Headings: 1-6 hashes followed by whitespace or the end of the line. `#1 issue` and
+            // `#hashtag` are prose, and seven hashes are not a level-6 heading.
             if (trimmed.startsWith("#")) {
-                flushProse()
-                flushQuote()
-                val level = trimmed.takeWhile { it == '#' }.length.coerceIn(1, 6)
-                out.add(RichMdBlock.Heading(level, trimmed.drop(level).trim()))
-                i++
-                continue
+                val hashes = trimmed.takeWhile { it == '#' }.length
+                val rest = trimmed.drop(hashes)
+                if (hashes in 1..6 && (rest.isEmpty() || rest.first().isWhitespace())) {
+                    flushProse()
+                    flushQuote()
+                    val text = rest.trim().replace(TRAILING_HASHES, "").trim()
+                    out.add(RichMdBlock.Heading(hashes, text))
+                    i++
+                    continue
+                }
             }
 
             // Horizontal rule

@@ -10052,3 +10052,17 @@ SettingsBackupTest/SettingsRestoreTest).
 
 Verification: :app:testDebugUnitTest BUILD SUCCESSFUL; :app:assembleDebug BUILD SUCCESSFUL (new
 R416McpRobustnessTest).
+
+## r417 - CommonMark fence and heading rules in the Markdown parser
+
+- **Broken code blocks:** `MarkdownParser` closed a fenced code block on any line starting with three
+  backticks. A model explaining Markdown inside a four-backtick fence, or a code sample containing a
+  fence, closed the block early and rendered the rest as prose. Fences now track marker (`` ` `` or `~`),
+  opening length and info string; a closing fence must use the same marker, be at least as long, and
+  have only spaces after it. Tilde fences are supported and an unclosed fence still emits its content.
+- **False headings:** any line starting with `#` became a heading, so `#1 issue` and `#hashtag` were
+  rendered as headings and seven hashes were coerced to level 6. ATX headings now require 1-6 hashes
+  followed by whitespace or end of line, and optional closing hashes (`## Title ##`) are stripped.
+
+Verification: :app:testDebugUnitTest BUILD SUCCESSFUL; :app:assembleDebug BUILD SUCCESSFUL (new
+R417MarkdownFenceTest).
