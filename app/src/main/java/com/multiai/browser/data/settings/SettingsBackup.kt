@@ -76,13 +76,17 @@ object SettingsBackupCodec {
      * r349: version 2 added the capture preference, the learned selectors and the provider cooldowns. A v1 file is
      * still read - its fields restore, and the three it cannot know are named as left alone - because refusing an
      * older backup outright would make every backup a person already has worthless on the day the app grows.
+     *
+     * r415: version 5 adds prompt category and pinned state to each saved prompt. A v4 file still restores its
+     * prompts; the two fields that version never had fall back to their defaults instead of skipping the library.
      */
-    const val VERSION = 4
+    const val VERSION = 5
 
     /** The version that first carried each key group, so a file's own version says what it may lack. */
     private const val V2 = 2
     private const val V3 = 3
     private const val V4 = 4
+    private const val V5 = 5
     const val MAGIC = "multiai-settings-backup"
 
     /** What the file is called in the picker. `.txt` because that is what it is. */
@@ -140,15 +144,20 @@ object SettingsBackupCodec {
     private val SELECTOR_FIELDS = listOf("providerId", "selector", "savedAt", "turns")
     private val COOLDOWN_FIELDS = listOf("baseUrl", "status", "at", "retryAfter")
     private val SITE_SCRIPT_FIELDS = listOf("host", "css", "js", "enabled")
-    private val PROMPT_FIELDS = listOf("id", "title", "text")
+    private val PROMPT_FIELDS = listOf("id", "title", "text", "category", "pinned")
 
     /** True for every key version 2 introduced: a v1 file has none of them, and a restore says so. */
     private fun isV2Key(key: String): Boolean =
         key == K_AUTO_SCROLL || key == K_SELECTOR_COUNT || key == K_COOLDOWN_COUNT ||
             key.startsWith(P_SELECTOR) || key.startsWith(P_COOLDOWN)
 
+    /** The fields added to each saved prompt in version 5; a v4 prompt restores without them. */
+    private fun isPromptV5Key(key: String): Boolean =
+        key.startsWith(P_PROMPT) && (key.endsWith(".category") || key.endsWith(".pinned"))
+
     /** The version that first carried [key]; a file older than that may not have it, and may not need it. */
     private fun introducedIn(key: String): Int = when {
+        isPromptV5Key(key) -> V5
         key == K_PROMPT_COUNT || key.startsWith(P_PROMPT) -> V4
         key == K_SITE_SCRIPT_COUNT || key.startsWith(P_SITE_SCRIPT) -> V3
         isV2Key(key) -> V2
@@ -230,6 +239,8 @@ object SettingsBackupCodec {
             lines += "${prefix}id=${escape(prompt.id)}"
             lines += "${prefix}title=${escape(prompt.title)}"
             lines += "${prefix}text=${escape(prompt.text)}"
+            lines += "${prefix}category=${escape(prompt.category)}"
+            lines += "${prefix}pinned=${prompt.pinned}"
         }
         lines += "$K_SITE_SCRIPT_COUNT=${backup.siteScripts.size}"
         backup.siteScripts.forEachIndexed { index, entry ->
@@ -399,7 +410,14 @@ object SettingsBackupCodec {
                 SavedPrompt(
                     id = str(prefix + "id"),
                     title = str(prefix + "title"),
-                    text = str(prefix + "text")
+                    text = str(prefix + "text"),
+                    // v4 files predate these two prompt fields; default them rather than dropping the prompt.
+                    category = if (map.containsKey(prefix + "category")) {
+                        str(prefix + "category")
+                    } else {
+                        SavedPrompt.DEFAULT_CATEGORY
+                    },
+                    pinned = if (map.containsKey(prefix + "pinned")) bool(prefix + "pinned") else false
                 )
             }.filter { it.id.isNotBlank() && it.text.isNotBlank() },
             siteScripts = (0 until (map[K_SITE_SCRIPT_COUNT]?.toIntOrNull() ?: 0)).map { index ->

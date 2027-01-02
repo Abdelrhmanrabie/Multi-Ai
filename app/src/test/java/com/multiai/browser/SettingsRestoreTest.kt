@@ -132,7 +132,7 @@ class SettingsRestoreTest {
                     !line.startsWith("prompts")
             }
             .joinToString("\n", postfix = "\n")
-            .replace("version=4", "version=1")
+            .replace("version=${SettingsBackupCodec.VERSION}", "version=1")
         val ok = SettingsBackupCodec.decode(v1) as SettingsBackupResult.Ok
         val target = RecordingTarget()
         val sentence = SettingsRestore.apply(ok, target)
@@ -154,7 +154,7 @@ class SettingsRestoreTest {
             .split("\n")
             .filter { line -> !line.startsWith("siteScripts") && !line.startsWith("prompts") }
             .joinToString("\n", postfix = "\n")
-            .replace("version=4", "version=2")
+            .replace("version=${SettingsBackupCodec.VERSION}", "version=2")
         val ok = SettingsBackupCodec.decode(v2) as SettingsBackupResult.Ok
         val target = RecordingTarget()
         val sentence = SettingsRestore.apply(ok, target)
@@ -180,7 +180,7 @@ class SettingsRestoreTest {
             .split("\n")
             .filter { line -> !line.startsWith("prompts") }
             .joinToString("\n", postfix = "\n")
-            .replace("version=4", "version=3")
+            .replace("version=${SettingsBackupCodec.VERSION}", "version=3")
         val ok = SettingsBackupCodec.decode(v3) as SettingsBackupResult.Ok
         val target = RecordingTarget()
         val sentence = SettingsRestore.apply(ok, target)

@@ -102,7 +102,9 @@ class SettingsBackupTest {
                 id = "prompt_1",
                 title = "Explain it \"simply\"",
                 text = "You are a patient tutor.\n\nExplain \"the thing\" in plain words.\n" +
-                    "Use one example, e.g. C:\\temp, and stop."
+                    "Use one example, e.g. C:\\temp, and stop.",
+                category = "Coding",
+                pinned = true
             )
         ),
         providerCooldowns = listOf(
@@ -163,7 +165,8 @@ class SettingsBackupTest {
 
     @Test
     fun aFileFromANewerBuildIsRefusedRatherThanHalfApplied() {
-        val text = SettingsBackupCodec.encode(fullyPopulated()).replace("version=4", "version=5")
+        val text = SettingsBackupCodec.encode(fullyPopulated())
+            .replace("version=${SettingsBackupCodec.VERSION}", "version=${SettingsBackupCodec.VERSION + 1}")
         val result = decode(text)
         assertTrue(result is SettingsBackupResult.Refused)
         assertTrue(
@@ -218,7 +221,7 @@ class SettingsBackupTest {
                     !line.startsWith("prompts")
             }
             .joinToString("\n", postfix = "\n")
-            .replace("version=4", "version=1")
+            .replace("version=${SettingsBackupCodec.VERSION}", "version=1")
         val result = decode(v1)
         assertTrue("the older file was refused: $result", result is SettingsBackupResult.Ok)
         val ok = result as SettingsBackupResult.Ok
@@ -248,7 +251,7 @@ class SettingsBackupTest {
             .split("\n")
             .filter { line -> !line.startsWith("siteScripts") && !line.startsWith("prompts") }
             .joinToString("\n", postfix = "\n")
-            .replace("version=4", "version=2")
+            .replace("version=${SettingsBackupCodec.VERSION}", "version=2")
         val ok = decode(v2) as SettingsBackupResult.Ok
         assertEquals(
             listOf(SettingsBackupCodec.LABEL_SITE_SCRIPTS, SettingsBackupCodec.LABEL_PROMPTS),
@@ -266,11 +269,39 @@ class SettingsBackupTest {
             .split("\n")
             .filter { line -> !line.startsWith("prompts") }
             .joinToString("\n", postfix = "\n")
-            .replace("version=4", "version=3")
+            .replace("version=${SettingsBackupCodec.VERSION}", "version=3")
         val ok = decode(v3) as SettingsBackupResult.Ok
         assertEquals(listOf(SettingsBackupCodec.LABEL_PROMPTS), ok.leftAlone)
         assertEquals(emptyList<SavedPrompt>(), ok.backup.savedPrompts)
         assertEquals(fullyPopulated().siteScripts, ok.backup.siteScripts)
+    }
+
+    @Test
+    fun aVersionFourFileRestoresPromptsWithDefaultCategoryAndPinnedState() {
+        val v4 = SettingsBackupCodec.encode(fullyPopulated())
+            .split("\n")
+            .filter { line -> !line.startsWith("prompts.0.category=") && !line.startsWith("prompts.0.pinned=") }
+            .joinToString("\n", postfix = "\n")
+            .replace("version=${SettingsBackupCodec.VERSION}", "version=4")
+        val result = decode(v4)
+        assertTrue("the v4 file was refused: $result", result is SettingsBackupResult.Ok)
+        val ok = result as SettingsBackupResult.Ok
+        assertEquals(emptyList<String>(), ok.leftAlone)
+        val prompt = ok.backup.savedPrompts.single()
+        assertEquals(SavedPrompt.DEFAULT_CATEGORY, prompt.category)
+        assertTrue(!prompt.pinned)
+        assertEquals(fullyPopulated().savedPrompts.single().text, prompt.text)
+    }
+
+    @Test
+    fun aCurrentVersionFileMissingPromptCategoryOrPinnedIsRefused() {
+        val withoutCategory = SettingsBackupCodec.encode(fullyPopulated())
+            .split("\n")
+            .filter { line -> !line.startsWith("prompts.0.category=") }
+            .joinToString("\n", postfix = "\n")
+        val result = decode(withoutCategory)
+        assertTrue(result is SettingsBackupResult.Refused)
+        assertTrue((result as SettingsBackupResult.Refused).reason.contains("prompts.0.category"))
     }
 
     @Test
@@ -297,7 +328,9 @@ class SettingsBackupTest {
             "selectors.healed.count",
             "cooldowns.count",
             "siteScripts.count",
-            "prompts.count"
+            "prompts.count",
+            "prompts.0.category",
+            "prompts.0.pinned"
         )) {
             assertTrue("the backup does not carry $key", text.contains(key))
         }

@@ -10019,3 +10019,18 @@ R413StructuredExportTest).
 
 Verification: :app:testDebugUnitTest BUILD SUCCESSFUL; :app:assembleDebug BUILD SUCCESSFUL (new
 R414UrlPrivacyCleanerTest).
+
+## r415 - settings backup carries prompt category and pinned state
+
+- **Partial prompt backup:** `SavedPrompt` gained `category` and `pinned` after the prompt library joined
+  `SettingsBackupCodec` at r351, but the encoder still wrote only `id`, `title`, `text`. Restoring a
+  settings backup silently reset every prompt's category to General and lost its pin.
+- Bumped the settings backup format to version 5 and added `prompts.N.category` / `prompts.N.pinned`.
+  Older version 4 files still restore their prompt library with the two new fields defaulted, while a
+  current-version file missing either field is refused as a partial document; unknown fields remain
+  refused and older v1-v3 files keep their existing `leftAlone` behavior. The round-trip fixture now sets
+  a non-default category and `pinned = true`, and version tests derive their replacements from
+  `SettingsBackupCodec.VERSION` instead of hardcoding a number.
+
+Verification: :app:testDebugUnitTest BUILD SUCCESSFUL; :app:assembleDebug BUILD SUCCESSFUL (updated
+SettingsBackupTest/SettingsRestoreTest).
