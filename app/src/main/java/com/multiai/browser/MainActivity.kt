@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.multiai.browser.data.settings.AppLanguage
 import com.multiai.browser.data.settings.AppStrings
+import com.multiai.browser.data.share.IncomingIntentRules
 import com.multiai.browser.notify.ReplyNotifier
 import com.multiai.browser.ui.BrowserScreen
 import com.multiai.browser.ui.BrowserViewModel
@@ -183,7 +184,9 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        handleIncomingIntent(intent)
+        if (IncomingIntentRules.shouldHandleOnCreate(savedInstanceState != null)) {
+            handleIncomingIntent(intent)
+        }
         if (browserViewModel.displaySettings.value.privacyScreenLockEnabled) {
             isPrivacyLocked = true
         }
@@ -373,24 +376,28 @@ class MainActivity : ComponentActivity() {
             return
         }
         when (intent.action) {
-            Intent.ACTION_PROCESS_TEXT -> {
-                val text = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()?.trim()
-                if (!text.isNullOrBlank()) {
-                    browserViewModel.receiveExternalPromptText(text)
-                }
+            IncomingIntentRules.ACTION_PROCESS_TEXT -> {
+                val text = IncomingIntentRules.promptText(
+                    action = intent.action,
+                    subject = null,
+                    text = null,
+                    processText = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)
+                )
+                if (text != null) browserViewModel.receiveExternalPromptText(text)
             }
-            Intent.ACTION_SEND -> {
-                val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim().orEmpty()
-                val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
-                val combined = listOf(subject, text).filter { it.isNotBlank() }.joinToString("\n\n")
-                if (combined.isNotBlank()) {
-                    browserViewModel.receiveExternalPromptText(combined)
-                }
+            IncomingIntentRules.ACTION_SEND -> {
+                val combined = IncomingIntentRules.promptText(
+                    action = intent.action,
+                    subject = intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT),
+                    text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT),
+                    processText = null
+                )
+                if (combined != null) browserViewModel.receiveExternalPromptText(combined)
             }
-            "com.multiai.browser.SHORTCUT_QUICK_SEND" -> browserViewModel.openQuickSendBarFromShortcut()
-            "com.multiai.browser.SHORTCUT_COMPARE" -> browserViewModel.openCompareDialog()
-            "com.multiai.browser.SHORTCUT_QUEUE" -> browserViewModel.openPromptQueueDialog()
-            "com.multiai.browser.SHORTCUT_BOOKMARKS" -> browserViewModel.openBookmarksDialog()
+            IncomingIntentRules.ACTION_SHORTCUT_QUICK_SEND -> browserViewModel.openQuickSendBarFromShortcut()
+            IncomingIntentRules.ACTION_SHORTCUT_COMPARE -> browserViewModel.openCompareDialog()
+            IncomingIntentRules.ACTION_SHORTCUT_QUEUE -> browserViewModel.openPromptQueueDialog()
+            IncomingIntentRules.ACTION_SHORTCUT_BOOKMARKS -> browserViewModel.openBookmarksDialog()
         }
     }
 

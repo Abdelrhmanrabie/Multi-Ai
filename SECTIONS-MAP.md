@@ -401,8 +401,10 @@ notifications, foreground/service behavior and deep links.
 | [`android/nowinandroid`](https://github.com/android/nowinandroid) | 22k | App shortcuts and deep-link architecture. |
 
 **Gaps / adopted ideas:** Process Text, Share Sheet, dynamic/static shortcuts and Quick Send exist.
-Next: validate/escape shared text previews, handle repeated share intents without stale hand-off, and add
-notification copy/retry actions for long broadcast runs.
+**r419** fixed stale re-hand-off on Activity recreation: `onCreate` consumes the launch intent only on a
+fresh launch, `onNewIntent` keeps handling new shares, and `IncomingIntentRules` owns trimmed
+Process Text and subject+text Share extraction using `CharSequence`. Next: notification copy/retry actions
+for long broadcast runs.
 
 ---
 
@@ -418,8 +420,9 @@ notification copy/retry actions for long broadcast runs.
 | r416 | 13 | MCP structured-content fallback, bounded `tools/list` refusal, transport close/reconnect fixes. |
 | r417 | 9 | Markdown parser matches CommonMark fences and ATX heading rules. |
 | r418 | 11 | Strict workspace backup version/type validation with named refusals and no partial restore. |
+| r419 | 15 | Fresh-launch guard against stale share re-hand-off; pure incoming-intent text extraction. |
 
 **CI status at the time of writing:** r412 (`fad1f39`, run `53251723321`), r413 (`f82cb6c`, run
 `53252325809`), r414 (`58a0534`, run `53252771198`), r415 (`0491d2a`, run `53253230928`), r416
-(`4ce6c16`, run `53253878107`) and r417 (`76b0dfe`, run `53254366875`) passed on GitHub Actions; r418
-was queued when this map was written.
+(`4ce6c16`, run `53253878107`), r417 (`76b0dfe`, run `53254366875`) and r418 (`6b9e0d3`, run
+`53254972037`) passed on GitHub Actions; r419 was queued when this map was written.

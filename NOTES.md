@@ -10081,3 +10081,17 @@ R417MarkdownFenceTest).
 
 Verification: :app:testDebugUnitTest BUILD SUCCESSFUL; :app:assembleDebug BUILD SUCCESSFUL (new
 R418WorkspaceBackupValidationTest).
+
+## r419 - fresh-launch guard and shared extraction for incoming intents
+
+- **Stale share re-hand-off:** `MainActivity.onCreate` handled the launch `Intent` on every creation, so a
+  recreated Activity received its original Process Text / Share intent again and overwrote the Quick Send
+  draft with old shared text. `onCreate` now consumes the launch intent only when `savedInstanceState` is
+  null; `onNewIntent` still handles every new share.
+- **Shared text extraction moved to a pure rule:** `IncomingIntentRules.promptText` owns the trimmed
+  Process Text value and the subject-then-text combination for Share, both read as `CharSequence` so senders
+  passing a `Spanned` are not dropped. Shortcut action names and the share action constants live beside it
+  and `MainActivity` uses them instead of inline strings.
+
+Verification: :app:testDebugUnitTest BUILD SUCCESSFUL; :app:assembleDebug BUILD SUCCESSFUL (new
+R419IncomingIntentTest).
