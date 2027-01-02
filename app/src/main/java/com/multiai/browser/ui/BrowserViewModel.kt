@@ -1573,8 +1573,10 @@ class BrowserViewModel(application: Application) :
     )
 
     fun restoreWorkspaceJsonBackup(rawJson: String): String {
-        val snapshot = WorkspaceDataBackupCodec.decode(rawJson)
-            ?: return "Invalid workspace JSON backup file."
+        val snapshot = when (val decoded = WorkspaceDataBackupCodec.decodeResult(rawJson)) {
+            is WorkspaceDataBackupCodec.Result.Refused -> return decoded.reason
+            is WorkspaceDataBackupCodec.Result.Restored -> decoded.snapshot
+        }
         _bookmarks.value = bookmarkStore.replaceAll(snapshot.bookmarks)
         saveSavedPrompts(snapshot.savedPrompts)
         _compareHistory.value = compareHistoryStore.replaceAll(snapshot.compareHistory)

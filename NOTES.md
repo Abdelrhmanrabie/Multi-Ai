@@ -10066,3 +10066,18 @@ R416McpRobustnessTest).
 
 Verification: :app:testDebugUnitTest BUILD SUCCESSFUL; :app:assembleDebug BUILD SUCCESSFUL (new
 R417MarkdownFenceTest).
+
+## r418 - strict workspace backup version and field validation
+
+- **Partial or future workspace files wiped data:** `WorkspaceDataBackupCodec.decode` checked only
+  `format` (`multiai.workspace.v1`), ignored `version`, and read every missing collection or preference
+  with empty/default values. A truncated file or a file from a newer build could therefore restore as
+  all-empty and replace bookmarks, prompts, history, votes, queue and preferences. Decode now requires a
+  readable integer `version == CURRENT_VERSION`, refuses unknown fields, and requires every v1 array,
+  boolean and string with its exact JSON type plus a known language code.
+- **Named refusal instead of generic null:** added `WorkspaceDataBackupCodec.decodeResult` returning
+  `Result.Restored` or `Result.Refused(reason)`; `restoreWorkspaceJsonBackup` returns the reason and still
+  performs no writes until the whole document is accepted. `decode` remains as a convenience wrapper.
+
+Verification: :app:testDebugUnitTest BUILD SUCCESSFUL; :app:assembleDebug BUILD SUCCESSFUL (new
+R418WorkspaceBackupValidationTest).

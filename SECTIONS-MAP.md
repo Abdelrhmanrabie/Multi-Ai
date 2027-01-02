@@ -239,8 +239,10 @@ state.
 | [`k2-fsa/sherpa-onnx`](https://github.com/k2-fsa/sherpa-onnx) | 17k | On-device TTS/ASR integration patterns. |
 
 **Gaps / adopted ideas:** pure-Kotlin `MarkdownParser` covers headings, code, quotes, tables, math, rules;
-`MarkdownMessageView` renders them; reader has font/theme/filter/outline/TTS. Next: inline math/code
-edge cases, copy-code language label, and a reader progress/section anchor.
+`MarkdownMessageView` renders them; reader has font/theme/filter/outline/TTS. **r417** adopted CommonMark
+fence rules (matching marker, opening length, info-string check, `~` fences) and ATX heading rules
+(1-6 hashes plus whitespace, closing hashes stripped). Next: inline math/code edge cases, copy-code
+language label, and a reader progress/section anchor.
 
 ---
 
@@ -294,8 +296,10 @@ settings backup/restore, workspace backup codec, export history, compare/arena s
 
 **Gaps / adopted ideas:** `SettingsBackupCodec` is strict and versioned (v5 now carries prompt category
 and pinned state, r415); older files report `leftAlone`; restores are all-or-nothing via `SettingsRestore`.
-Workspace backup covers bookmarks/prompts/compare/arena/queue/personas/UI. Next: backup migration tests
-for future workspace schema versions and explicit conflict policy on workspace restore.
+Workspace backup covers bookmarks/prompts/compare/arena/queue/personas/UI. **r418** made the workspace
+codec strict: `CURRENT_VERSION` must match, unknown fields and wrong/missing types are refused with a
+named reason before any write, and future-version files can no longer decode as empty snapshots. Next:
+explicit merge-vs-replace conflict policy on workspace restore.
 
 ---
 
@@ -344,8 +348,10 @@ page data layer, web search and tool-call parsing.
 | [`browserbase/stagehand`](https://github.com/browserbase/stagehand) | 26k | Reliable page action/observation primitives for agents. |
 
 **Gaps / adopted ideas:** Streamable-HTTP and SSE transports are supported; STDIO is explicitly declined
-with a documented reason; tool approvals gate risky calls. Next: request cancellation/timeout mapping in
-`McpClient`, pagination for `tools/list`, and clearer transport-error reason strings.
+with a documented reason; tool approvals gate risky calls. **r416** added `structuredContent` fallback,
+binary resource URI/size, named refusal when `tools/list` hits the page cap, and fail-pending waiters plus
+safe reconnect/close guards on both transports. Next: request cancellation/timeout mapping in
+`McpClient` and clearer transport-error reason strings.
 
 ---
 
@@ -409,7 +415,11 @@ notification copy/retry actions for long broadcast runs.
 | r413 | 7, 8, 10 | Structured Broadcast/Compare HTML+JSON export keeps per-provider attribution and state. |
 | r414 | 3 | Robust URL tracker cleaning with manual parsing and host-scoped ClearURLs-style rules. |
 | r415 | 6, 11 | Settings backup v5 carries prompt category and pinned state, with v4 compatibility. |
+| r416 | 13 | MCP structured-content fallback, bounded `tools/list` refusal, transport close/reconnect fixes. |
+| r417 | 9 | Markdown parser matches CommonMark fences and ATX heading rules. |
+| r418 | 11 | Strict workspace backup version/type validation with named refusals and no partial restore. |
 
-**CI status at the time of writing:** r412 (`fad1f39`, run `53251723321`) and r413 (`f82cb6c`, run
-`53252325809`) passed on GitHub Actions; r414 (`58a0534`, run `53252771198`) and r415 (`0491d2a`, run
-`53253230928`) were queued/running when this map was written.
+**CI status at the time of writing:** r412 (`fad1f39`, run `53251723321`), r413 (`f82cb6c`, run
+`53252325809`), r414 (`58a0534`, run `53252771198`), r415 (`0491d2a`, run `53253230928`), r416
+(`4ce6c16`, run `53253878107`) and r417 (`76b0dfe`, run `53254366875`) passed on GitHub Actions; r418
+was queued when this map was written.
