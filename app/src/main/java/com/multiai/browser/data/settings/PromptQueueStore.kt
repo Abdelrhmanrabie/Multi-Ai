@@ -23,8 +23,9 @@ object PromptQueueCodec {
         val text = raw?.trim().orEmpty()
         if (text.isEmpty()) return emptyList()
         val arr = runCatching { JSONArray(text) }.getOrNull() ?: return emptyList()
-        val out = ArrayList<String>(arr.length())
+        val out = ArrayList<String>(minOf(arr.length(), MAX_ITEMS))
         for (i in 0 until arr.length()) {
+            if (out.size >= MAX_ITEMS) break
             val s = arr.optString(i).trim()
             if (s.isNotEmpty()) out.add(s)
         }

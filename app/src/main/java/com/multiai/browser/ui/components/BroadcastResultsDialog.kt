@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
@@ -119,6 +120,7 @@ fun BroadcastResultsDialog(
                                 onCopy = onCopy,
                                 onSendToQuickBar = onSendToQuickBar,
                                 onJumpToTab = onJumpToTab,
+                                scrollable = true,
                                 modifier = Modifier.width(270.dp)
                             )
                         }
@@ -176,18 +178,22 @@ private fun BroadcastAnswerCard(
     onCopy: (label: String, text: String) -> Unit,
     onSendToQuickBar: (label: String, answer: String) -> Unit,
     onJumpToTab: (String) -> Unit,
+    scrollable: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val isAnswered = item.state == BroadcastState.ANSWERED
     val speakId = "broadcast_${item.target.tabId}"
     val isSpeaking = tts.activeId == speakId
+    val cardScroll = rememberScrollState()
     Surface(
         shape = RoundedCornerShape(14.dp),
         tonalElevation = 2.dp,
         modifier = modifier
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier
+                .then(if (scrollable) Modifier.verticalScroll(cardScroll) else Modifier)
+                .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(

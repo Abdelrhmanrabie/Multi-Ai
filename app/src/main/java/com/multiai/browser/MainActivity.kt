@@ -65,10 +65,15 @@ class MainActivity : ComponentActivity() {
     private var lastAppliedDarkMode: Boolean? = null
     private var isPrivacyLocked by mutableStateOf(false)
     private var hasEverPausedWithLock = false
+    // The keyguard/credential confirmation is a separate activity on API 28-29 (and the fallback on newer
+    // versions). Pausing for it must not count as the app going to the background, or unlocking returns to
+    // onResume with hasEverPausedWithLock set and immediately locks and launches the prompt again.
+    private var credentialPromptInFlight = false
 
     private val deviceCredentialLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
+        credentialPromptInFlight = false
         if (result.resultCode == Activity.RESULT_OK) {
             isPrivacyLocked = false
         }
@@ -323,7 +328,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
-        if (browserViewModel.displaySettings.value.privacyScreenLockEnabled) {
+        if (browserViewModel.displaySettings.value.privacyScreenLockEnabled && !credentialPromptInFlight) {
             hasEverPausedWithLock = true
         }
         browserViewModel.setAppInForeground(false)
@@ -430,7 +435,11 @@ class MainActivity : ComponentActivity() {
             AppStrings.tr(browserViewModel.displaySettings.value.appLanguage, "Verify identity to view your AI chats", "تحقق من هويتك للوصول للمحادثات")
         )
         if (credIntent != null) {
-            runCatching { deviceCredentialLauncher.launch(credIntent) }.onFailure { isPrivacyLocked = false }
+            credentialPromptInFlight = true
+            runCatching { deviceCredentialLauncher.launch(credIntent) }.onFailure {
+                credentialPromptInFlight = false
+                isPrivacyLocked = false
+            }
         } else {
             isPrivacyLocked = false
         }

@@ -9940,3 +9940,24 @@ list of services, not to a settings section.
 **Not done:** no per-host removal (Clear empties the list in one step; removing one host at a time is a small
 follow-up if he wants it). The two menu dialogs above are still duplicated. Whether "Sites kept light" reads right
 next to the dark-mode switch, and whether Clear is the right verb, are his calls.
+
+## r411 - audit fixes on the r410 feature drop
+
+- **Blind Arena identity leak:** the r410 blind mode relabelled the answer cards Model A / Model B but left
+  the Open: chips and the Left/Right provider choosers on screen with the real provider names. Every
+  control that names the selected providers is now hidden while hideIdentity is true, and Save/HTML/JSON
+  exports are disabled until the vote reveals the identities.
+- **Side-by-side Broadcast clipping:** the horizontal card row capped height at 380dp and had no vertical
+  scroll inside the card, so long answers were clipped and unreadable. Each side-by-side card body now
+  scrolls vertically; list mode is unchanged.
+- **Privacy lock relock loop (API 28-29):** the keyguard/credential prompt is a separate activity. Its
+  onPause set hasEverPausedWithLock, so returning from a successful unlock hit onResume, re-locked and
+  relaunched the credential prompt. Added credentialPromptInFlight so our own credential launch is not
+  counted as a background pause.
+- **Workspace restore with running queue:** restoring a workspace JSON while the prompt queue was running
+  left the old coroutine alive to consume the restored queue. The running queue job is cancelled and the
+  restored queue state is idle. PromptQueueCodec.decode now caps oversized backups at MAX_ITEMS, matching
+  what persistence keeps.
+
+Verification: :app:testDebugUnitTest BUILD SUCCESSFUL, 1419 tests, 0 failures, 2 skipped (new
+BlindArenaAndBroadcastLayoutTest).

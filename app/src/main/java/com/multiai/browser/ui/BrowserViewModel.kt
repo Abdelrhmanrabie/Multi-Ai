@@ -1580,6 +1580,10 @@ class BrowserViewModel(application: Application) :
         val votes = arenaStatsStore.replaceAll(snapshot.arenaVotes)
         _arenaStandings.value = ArenaStatsCodec.computeStandings(votes)
         _arenaTotalVotes.value = votes.size
+        // Replacing the queue while a queue run is in flight would let the running coroutine pick up the
+        // restored prompts and send them. Stop the old run first and restore a clean idle queue state.
+        promptQueueJob?.cancel()
+        promptQueueJob = null
         promptQueueStore.save(snapshot.promptQueue)
         displayPreferences.setAppLanguage(snapshot.appLanguage)
         displayPreferences.setDynamicColorEnabled(snapshot.dynamicColorEnabled)
@@ -1598,7 +1602,13 @@ class BrowserViewModel(application: Application) :
             privacyHideRecentsEnabled = snapshot.privacyHideRecentsEnabled,
             privacyScreenLockEnabled = snapshot.privacyScreenLockEnabled
         )
-        _uiState.update { it.copy(promptQueue = snapshot.promptQueue) }
+        _uiState.update {
+            it.copy(
+                promptQueue = snapshot.promptQueue,
+                isPromptQueueRunning = false,
+                promptQueueStatus = null
+            )
+        }
         return "Workspace restored: ${snapshot.bookmarks.size} bookmarks, ${snapshot.savedPrompts.size} prompts, ${snapshot.compareHistory.size} compares, ${votes.size} Arena votes."
     }
 

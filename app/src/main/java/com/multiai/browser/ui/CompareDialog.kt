@@ -122,6 +122,10 @@ fun CompareDialog(
     var showPromptPicker by remember { mutableStateOf(false) }
     var showJudgePicker by remember { mutableStateOf(false) }
     var showHistoryPicker by remember { mutableStateOf(false) }
+    // Blind Arena hides the model identities of the current answer pair until the user votes. While it is
+    // hiding, every control that prints the chosen provider names has to disappear too, or the mask is
+    // pointless: the selectors and "Open:" chips above the answers used to keep the names on screen.
+    val hideIdentity = blindMode && session != null && votedOutcome == null
 
     Dialog(
         onDismissRequest = {
@@ -236,7 +240,7 @@ fun CompareDialog(
                     )
                 }
 
-                if (openProviderIds.isNotEmpty()) {
+                if (openProviderIds.isNotEmpty() && !hideIdentity) {
                     val openEntries = remember(openProviderIds, providers) {
                         openProviderIds.distinct().mapNotNull { id ->
                             providers.firstOrNull { it.first == id }
@@ -273,48 +277,50 @@ fun CompareDialog(
                     }
                 }
 
-                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                    val stack = maxWidth < 380.dp
-                    if (stack) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ProviderChooser(
-                                label = "Left",
-                                providers = providers,
-                                selectedId = leftProviderId,
-                                onSelect = onSelectLeft,
-                                onOpenSearch = { searchTargetIsLeft = true },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            ProviderChooser(
-                                label = "Right",
-                                providers = providers,
-                                selectedId = rightProviderId,
-                                onSelect = onSelectRight,
-                                onOpenSearch = { searchTargetIsLeft = false },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            ProviderChooser(
-                                label = "Left",
-                                providers = providers,
-                                selectedId = leftProviderId,
-                                onSelect = onSelectLeft,
-                                onOpenSearch = { searchTargetIsLeft = true },
-                                modifier = Modifier.weight(1f)
-                            )
-                            ProviderChooser(
-                                label = "Right",
-                                providers = providers,
-                                selectedId = rightProviderId,
-                                onSelect = onSelectRight,
-                                onOpenSearch = { searchTargetIsLeft = false },
-                                modifier = Modifier.weight(1f)
-                            )
+                if (!hideIdentity) {
+                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                        val stack = maxWidth < 380.dp
+                        if (stack) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ProviderChooser(
+                                    label = "Left",
+                                    providers = providers,
+                                    selectedId = leftProviderId,
+                                    onSelect = onSelectLeft,
+                                    onOpenSearch = { searchTargetIsLeft = true },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                ProviderChooser(
+                                    label = "Right",
+                                    providers = providers,
+                                    selectedId = rightProviderId,
+                                    onSelect = onSelectRight,
+                                    onOpenSearch = { searchTargetIsLeft = false },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                ProviderChooser(
+                                    label = "Left",
+                                    providers = providers,
+                                    selectedId = leftProviderId,
+                                    onSelect = onSelectLeft,
+                                    onOpenSearch = { searchTargetIsLeft = true },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                ProviderChooser(
+                                    label = "Right",
+                                    providers = providers,
+                                    selectedId = rightProviderId,
+                                    onSelect = onSelectRight,
+                                    onOpenSearch = { searchTargetIsLeft = false },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                         }
                     }
                 }
@@ -409,26 +415,25 @@ fun CompareDialog(
                         }
                         OutlinedButton(
                             onClick = onSaveDocument,
-                            enabled = session != null && !isComparing,
+                            enabled = session != null && !isComparing && !hideIdentity,
                             modifier = Modifier.weight(1f)
                         ) {
                             Text("Save MD")
                         }
                         OutlinedButton(
                             onClick = onExportHtml,
-                            enabled = session != null && !isComparing
+                            enabled = session != null && !isComparing && !hideIdentity
                         ) {
                             Text("HTML")
                         }
                         OutlinedButton(
                             onClick = onExportJson,
-                            enabled = session != null && !isComparing
+                            enabled = session != null && !isComparing && !hideIdentity
                         ) {
                             Text("JSON")
                         }
                     }
 
-                    val hideIdentity = blindMode && session != null && votedOutcome == null
                     val leftDisplayLabel = if (hideIdentity) "Model A" else session?.left?.providerLabel.orEmpty()
                     val rightDisplayLabel = if (hideIdentity) "Model B" else session?.right?.providerLabel.orEmpty()
 
