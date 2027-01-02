@@ -10001,3 +10001,21 @@ R412BroadcastFanOutTest).
 
 Verification: :app:testDebugUnitTest BUILD SUCCESSFUL; :app:assembleDebug BUILD SUCCESSFUL (new
 R413StructuredExportTest).
+
+## r414 - robust URL privacy cleaner with host-scoped rules
+
+- **Spaces and non-ASCII URLs skipped cleaning:** `UrlPrivacyCleaner.stripTrackers` built a
+  `java.net.URI`, which throws on spaces or Arabic/non-ASCII paths, and the `runCatching` fallback
+  returned the dirty URL unchanged. The cleaner now splits fragment and query manually, decodes each
+  query key only for matching (so `utm%5Fsource` is recognised), keeps values and path bytes exactly as
+  given, and leaves clean URLs byte-for-byte untouched.
+- **Host-scoped rules (ClearURLs pattern):** global tracker names remain (`utm_*`, `fbclid`, `gclid`,
+  `si`, `spm`, ...), plus prefixes `pk_`, `mtm_`, `hsa_` and more click ids. Ambiguous parameters are now
+  removed only on the sites where they are tracking: Amazon (`tag`, `ref`, `linkcode`, ...), YouTube
+  (`pp`, `feature`), X/Twitter (`s`, `t`), Facebook (`mibextid`), Instagram (`img_index`), TikTok
+  (`_r`, `_t`, ...) and LinkedIn (`trk`, `lipi`, ...). A functional `ref=` or `s=` on another site is
+  preserved, and Amazon host matching rejects lookalike domains such as `notamazon.com` and
+  `amazon.com.evil.test`.
+
+Verification: :app:testDebugUnitTest BUILD SUCCESSFUL; :app:assembleDebug BUILD SUCCESSFUL (new
+R414UrlPrivacyCleanerTest).
