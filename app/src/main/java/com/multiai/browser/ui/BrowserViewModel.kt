@@ -5782,57 +5782,57 @@ class BrowserViewModel(application: Application) :
     }
 
     fun exportBroadcastRunAsHtml(run: com.multiai.browser.data.export.BroadcastRun) {
-        exportRawMarkdownAsFormat(
-            markdown = run.markdown(),
+        exportFormattedPayload(
             baseName = "Broadcast_${transcriptExporter.buildTimestampString(run.startedAtMs)}",
-            providerLabel = "Broadcast (${run.answers.size})",
-            sourceUrl = "",
-            timestampMs = run.startedAtMs,
             extension = "html",
             mimeType = "text/html"
-        )
+        ) {
+            MultiFormatExporter.toHtml(run, heading = "Broadcast")
+        }
     }
 
     fun exportBroadcastRunAsJson(run: com.multiai.browser.data.export.BroadcastRun) {
-        exportRawMarkdownAsFormat(
-            markdown = run.markdown(),
+        exportFormattedPayload(
             baseName = "Broadcast_${transcriptExporter.buildTimestampString(run.startedAtMs)}",
-            providerLabel = "Broadcast (${run.answers.size})",
-            sourceUrl = "",
-            timestampMs = run.startedAtMs,
             extension = "json",
             mimeType = "application/json"
-        )
+        ) {
+            MultiFormatExporter.toJson(
+                run = run,
+                format = MultiFormatExporter.FORMAT_BROADCAST_JSON,
+                exportTitle = "Broadcast"
+            )
+        }
     }
 
     fun exportComparisonAsHtml() {
         val session = _uiState.value.compareSession ?: return
         val startedAt = System.currentTimeMillis()
         val run = com.multiai.browser.data.compare.CompareRules.document(session, startedAt)
-        exportRawMarkdownAsFormat(
-            markdown = run.markdown(),
+        exportFormattedPayload(
             baseName = "Compare_${transcriptExporter.buildTimestampString(startedAt)}",
-            providerLabel = "${session.left.providerLabel} vs ${session.right.providerLabel}",
-            sourceUrl = "",
-            timestampMs = startedAt,
             extension = "html",
             mimeType = "text/html"
-        )
+        ) {
+            MultiFormatExporter.toHtml(run, heading = "Comparison")
+        }
     }
 
     fun exportComparisonAsJson() {
         val session = _uiState.value.compareSession ?: return
         val startedAt = System.currentTimeMillis()
         val run = com.multiai.browser.data.compare.CompareRules.document(session, startedAt)
-        exportRawMarkdownAsFormat(
-            markdown = run.markdown(),
+        exportFormattedPayload(
             baseName = "Compare_${transcriptExporter.buildTimestampString(startedAt)}",
-            providerLabel = "${session.left.providerLabel} vs ${session.right.providerLabel}",
-            sourceUrl = "",
-            timestampMs = startedAt,
             extension = "json",
             mimeType = "application/json"
-        )
+        ) {
+            MultiFormatExporter.toJson(
+                run = run,
+                format = MultiFormatExporter.FORMAT_COMPARE_JSON,
+                exportTitle = "Comparison"
+            )
+        }
     }
 
     private fun exportRawMarkdownAsFormat(
@@ -5844,15 +5844,24 @@ class BrowserViewModel(application: Application) :
         extension: String,
         mimeType: String
     ) {
+        exportFormattedPayload(baseName, extension, mimeType) {
+            if (extension == "html") {
+                MultiFormatExporter.toHtml(markdown, providerLabel, sourceUrl)
+            } else {
+                MultiFormatExporter.toJson(markdown, providerLabel, sourceUrl, timestampMs)
+            }
+        }
+    }
+
+    private fun exportFormattedPayload(
+        baseName: String,
+        extension: String,
+        mimeType: String,
+        buildPayload: suspend () -> String
+    ) {
         viewModelScope.launch {
             val app = getApplication<Application>()
-            val payload = withContext(Dispatchers.Default) {
-                if (extension == "html") {
-                    MultiFormatExporter.toHtml(markdown, providerLabel, sourceUrl)
-                } else {
-                    MultiFormatExporter.toJson(markdown, providerLabel, sourceUrl, timestampMs)
-                }
-            }
+            val payload = withContext(Dispatchers.Default) { buildPayload() }
             val exported = withContext(Dispatchers.IO) {
                 transcriptExporter.exportBinaryDownload(
                     fileName = "$baseName.$extension",

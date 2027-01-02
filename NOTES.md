@@ -9983,3 +9983,21 @@ BlindArenaAndBroadcastLayoutTest).
 
 Verification: :app:testDebugUnitTest BUILD SUCCESSFUL; :app:assembleDebug BUILD SUCCESSFUL (new
 R412BroadcastFanOutTest).
+
+## r413 - attributed HTML and JSON export for broadcast and compare
+
+- **Export lost provider attribution:** Broadcast and Compare both build a `BroadcastRun`, whose
+  Markdown has one `## Provider` section per answer. Their HTML/JSON exports went through
+  `MultiFormatExporter`'s transcript parser, which only knows `Turn N`/`ROLE` blocks, so every provider
+  was folded into a single `assistant` turn and all but one provider's name disappeared.
+- Added structured `BroadcastRun` overloads in `MultiFormatExporter`: JSON now carries question,
+  start time, stopped-at-deadline flag, counts, fastest tab and one answer object per provider
+  (`providerId`, `provider`, `tabId`, `state`, `answer`, `reason`, `latencyMs`); HTML gives each provider
+  its own `<section>` with `data-provider-id`, `data-state`, latency and state label, escaping answer
+  markup and keeping a failed/empty provider's reason in its own section. Compare exports use their own
+  `multiai.compare.json` format and `Comparison` heading.
+- `BrowserViewModel` exports now build these structured documents through one shared
+  `exportFormattedPayload` writer instead of passing `run.markdown()` back into the transcript exporter.
+
+Verification: :app:testDebugUnitTest BUILD SUCCESSFUL; :app:assembleDebug BUILD SUCCESSFUL (new
+R413StructuredExportTest).
