@@ -9961,3 +9961,25 @@ next to the dark-mode switch, and whether Clear is the right verb, are his calls
 
 Verification: :app:testDebugUnitTest BUILD SUCCESSFUL, 1419 tests, 0 failures, 2 skipped (new
 BlindArenaAndBroadcastLayoutTest).
+
+## r412 - broadcast fan-out and queue/answer-wait audit fixes
+
+- **Broadcast ran providers in series:** `executeBroadcastQuestion` sent and awaited each target one
+  after another. A slow first provider delayed every later provider's send, and the per-provider latency
+  used for the Fastest winner included that queueing wait. Targets now fan out with `coroutineScope` +
+  `async`, each measured from its own send start and all bounded by the same broadcast deadline. A target
+  that reaches the deadline records `TIMED_OUT`/`NOT_SENT` as before, and every answer already read is kept.
+- **Closed tab held the answer wait:** `awaitAnswer` kept polling for the full 60s even when the tab was
+  gone. It now returns a new `AnswerWait.Verdict.TabClosed` on the first poll after the tab disappears;
+  the prompt queue stops instead of counting that prompt as completed. The sentence says the tab was
+  closed before an answer was read.
+- **Pause reported as a send failure:** `sendPromptToTabOutcome` caught `CancellationException` with
+  `Throwable` and turned it into a failed send, so pausing the prompt queue overwrote "Paused by user."
+  with "Stopped: Job was cancelled". Cancellation is rethrown now; genuine send errors still return
+  `SendOutcome.Failed`.
+- **Queue limit and stale target:** `addPromptToQueue` now enforces `PromptQueueCodec.MAX_ITEMS` in
+  memory instead of accepting the prompt and silently dropping it on the next save. `startPromptQueue`
+  resolves the active target tab inside its coroutine instead of using the tab captured before launch.
+
+Verification: :app:testDebugUnitTest BUILD SUCCESSFUL; :app:assembleDebug BUILD SUCCESSFUL (new
+R412BroadcastFanOutTest).

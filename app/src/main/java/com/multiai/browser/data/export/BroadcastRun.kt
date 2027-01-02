@@ -117,12 +117,10 @@ object Broadcast {
     /**
      * r294: how long a whole broadcast may run, in milliseconds. **A judgement call, not a measurement.**
      *
-     * Ten minutes, for a loop that asks one provider at a time. A provider that answers usually takes under
-     * two minutes, and a provider that never answers already gives up on its own at 90 seconds
-     * (`FAN_OUT_COMPARE_TIMEOUT_MS`), so a five- or six-provider run fits before this cap starts to matter.
-     * What it bounds is the sum: with no cap, five silent providers are seven and a half minutes of a
-     * document that says nothing, and a tab that ignores its own timeout holds the run for as long as it
-     * likes. Shorter would cut honest answers off; longer would let one dead tab own the session.
+     * r412: all targets are now asked and awaited in parallel, so this is a ceiling for the slowest single
+     * provider instead of the sum of every provider. Ten minutes leaves room for long reasoning answers while
+     * still bounding a tab that never answers. Per-target waits share the same deadline; a broadcast that
+     * reaches it marks the still-running targets as timed out and keeps every answer already read.
      */
     const val DEADLINE_MS = 10 * 60 * 1000L
 

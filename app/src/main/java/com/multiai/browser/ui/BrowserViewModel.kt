@@ -173,6 +173,7 @@ import com.multiai.browser.data.export.MultiFormatExporter
 import com.multiai.browser.data.settings.AppLanguage
 import com.multiai.browser.data.settings.ConversationBookmark
 import com.multiai.browser.data.settings.ConversationBookmarkStore
+import com.multiai.browser.data.settings.PromptQueueCodec
 import com.multiai.browser.data.settings.PromptQueueStore
 import com.multiai.browser.data.settings.SystemPersona
 import com.multiai.browser.data.settings.UrlPrivacyCleaner
@@ -4659,6 +4660,10 @@ class BrowserViewModel(application: Application) :
                     }
                 }
             }
+        } catch (e: CancellationException) {
+            // r412: cancellation is not a send failure. Swallowing it here made a paused prompt queue
+            // print "Stopped: Job was cancelled" and overwrite the Paused status the user was shown.
+            throw e
         } catch (t: Throwable) {
             com.multiai.browser.data.compare.SendOutcome.Failed(
                 t.localizedMessage ?: "the send failed and gave no reason"
@@ -5174,129 +5179,126 @@ class BrowserViewModel(application: Application) :
         }
         try {
             val startedAtMs = System.currentTimeMillis()
-            val results = mutableListOf<com.multiai.browser.data.export.BroadcastResult>()
             val deadlineAtMs = startedAtMs + com.multiai.browser.data.export.Broadcast.DEADLINE_MS
-            var stoppedAtDeadline = false
+            val stoppedAtDeadline = java.util.concurrent.atomic.AtomicBoolean(false)
+            // r412: broadcast is a fan-out, not a queue. Every target is asked and awaited on its own clock
+            // at the same time, so a slow provider cannot delay the next provider's send or make the
+            // provider asked later look slower than it was.
             webViewPool.setSummarizingTabs(targets.map { it.tabId }.toSet())
-            try {
-                for (target in targets) {
-                    val remainingForSend = deadlineAtMs - System.currentTimeMillis()
-                    if (remainingForSend <= 0L) {
-                        stoppedAtDeadline = true
-                        break
-                    }
-                    val before = pageTextLength(target.tabId)
-                    val targetStartedAt = System.currentTimeMillis()
-                    var sendTimedOut = false
-                    val sendOutcome = try {
-                        withTimeoutOrNull(remainingForSend) {
-                            sendPromptToTabOutcome(target.tabId, question, startFresh = false)
-                        } ?: run {
-                            sendTimedOut = true
-                            null
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        com.multiai.browser.data.compare.SendOutcome.Failed(
-                            e.localizedMessage ?: "send failed"
-                        )
-                    }
-                    if (sendTimedOut || sendOutcome == null) {
-                        stoppedAtDeadline = true
-                        results.add(
-                            com.multiai.browser.data.export.BroadcastResult(
-                                tabId = target.tabId,
-                                sent = false,
-                                answer = "",
-                                reason = "the broadcast stopped at its time limit while this provider was " +
-                                    "still being sent the question",
-                                timedOut = true
-                            )
-                        )
-                        continue
-                    }
-                    if (sendOutcome is com.multiai.browser.data.compare.SendOutcome.Failed) {
-                        results.add(
-                            com.multiai.browser.data.export.BroadcastResult(
-                                tabId = target.tabId,
-                                sent = false,
-                                answer = "",
-                                reason = sendOutcome.reason,
-                                latencyMs = (System.currentTimeMillis() - targetStartedAt).coerceAtLeast(1L)
-                            )
-                        )
-                        continue
-                    }
-                    val tab = _uiState.value.tabs[target.tabId]
-                    val profile = scraperConfigRepository.getProfile(
-                        providerId = target.providerId,
-                        currentUrl = tab?.currentUrl.orEmpty()
-                    )
-                    val remainingForRead = deadlineAtMs - System.currentTimeMillis()
-                    var readTimedOut = remainingForRead <= 0L
-                    val verdict = if (readTimedOut) {
-                        null
-                    } else {
-                        try {
-                            withTimeoutOrNull(remainingForRead) {
-                                awaitAnswer(
-                                    tabId = target.tabId,
-                                    providerId = target.providerId,
-                                    providerLabel = target.providerLabel,
-                                    fallbackUrl = tab?.currentUrl.orEmpty(),
-                                    fallbackTitle = tab?.title ?: target.providerLabel,
-                                    profile = profile,
-                                    beforeLength = before
+            val results = try {
+                coroutineScope {
+                    val jobs = targets.map { target ->
+                        async<com.multiai.browser.data.export.BroadcastResult?> {
+                            val remainingForSend = deadlineAtMs - System.currentTimeMillis()
+                            if (remainingForSend <= 0L) {
+                                stoppedAtDeadline.set(true)
+                                return@async null
+                            }
+                            val before = pageTextLength(target.tabId)
+                            val targetStartedAt = System.currentTimeMillis()
+                            var sendTimedOut = false
+                            val sendOutcome = try {
+                                withTimeoutOrNull(remainingForSend) {
+                                    sendPromptToTabOutcome(target.tabId, question, startFresh = false)
+                                } ?: run {
+                                    sendTimedOut = true
+                                    null
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                com.multiai.browser.data.compare.SendOutcome.Failed(
+                                    e.localizedMessage ?: "send failed"
                                 )
                             }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            null
-                        }
-                    }
-                    val targetElapsed = (System.currentTimeMillis() - targetStartedAt).coerceAtLeast(1L)
-                    if (verdict == null && System.currentTimeMillis() >= deadlineAtMs) readTimedOut = true
-                    when {
-                        readTimedOut -> {
-                            stoppedAtDeadline = true
-                            results.add(
-                                com.multiai.browser.data.export.BroadcastResult(
+                            if (sendTimedOut || sendOutcome == null) {
+                                stoppedAtDeadline.set(true)
+                                return@async com.multiai.browser.data.export.BroadcastResult(
                                     tabId = target.tabId,
-                                    sent = true,
+                                    sent = false,
                                     answer = "",
                                     reason = "the broadcast stopped at its time limit while this provider was " +
-                                        "still answering",
-                                    timedOut = true,
-                                    latencyMs = targetElapsed
+                                        "still being sent the question",
+                                    timedOut = true
                                 )
-                            )
-                        }
-                        verdict is AnswerWait.Verdict.Read -> {
-                            results.add(
-                                com.multiai.browser.data.export.BroadcastResult(
+                            }
+                            if (sendOutcome is com.multiai.browser.data.compare.SendOutcome.Failed) {
+                                return@async com.multiai.browser.data.export.BroadcastResult(
                                     tabId = target.tabId,
-                                    sent = true,
-                                    answer = verdict.text,
-                                    reason = "",
-                                    latencyMs = targetElapsed
-                                )
-                            )
-                        }
-                        else -> {
-                            results.add(
-                                com.multiai.browser.data.export.BroadcastResult(
-                                    tabId = target.tabId,
-                                    sent = true,
+                                    sent = false,
                                     answer = "",
-                                    reason = verdict?.let { AnswerWait.sentence(it) }
-                                        ?: "the prompt was sent, and no answer was read back",
-                                    latencyMs = targetElapsed
+                                    reason = sendOutcome.reason,
+                                    latencyMs = (System.currentTimeMillis() - targetStartedAt)
+                                        .coerceAtLeast(1L)
                                 )
+                            }
+                            val tab = _uiState.value.tabs[target.tabId]
+                            val profile = scraperConfigRepository.getProfile(
+                                providerId = target.providerId,
+                                currentUrl = tab?.currentUrl.orEmpty()
                             )
+                            val remainingForRead = deadlineAtMs - System.currentTimeMillis()
+                            var readTimedOut = remainingForRead <= 0L
+                            val verdict = if (readTimedOut) {
+                                null
+                            } else {
+                                try {
+                                    withTimeoutOrNull(remainingForRead) {
+                                        awaitAnswer(
+                                            tabId = target.tabId,
+                                            providerId = target.providerId,
+                                            providerLabel = target.providerLabel,
+                                            fallbackUrl = tab?.currentUrl.orEmpty(),
+                                            fallbackTitle = tab?.title ?: target.providerLabel,
+                                            profile = profile,
+                                            beforeLength = before
+                                        )
+                                    }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    null
+                                }
+                            }
+                            val targetElapsed = (System.currentTimeMillis() - targetStartedAt)
+                                .coerceAtLeast(1L)
+                            if (verdict == null && System.currentTimeMillis() >= deadlineAtMs) readTimedOut = true
+                            when {
+                                readTimedOut -> {
+                                    stoppedAtDeadline.set(true)
+                                    com.multiai.browser.data.export.BroadcastResult(
+                                        tabId = target.tabId,
+                                        sent = true,
+                                        answer = "",
+                                        reason = "the broadcast stopped at its time limit while this provider was " +
+                                            "still answering",
+                                        timedOut = true,
+                                        latencyMs = targetElapsed
+                                    )
+                                }
+                                verdict is AnswerWait.Verdict.Read -> {
+                                    com.multiai.browser.data.export.BroadcastResult(
+                                        tabId = target.tabId,
+                                        sent = true,
+                                        answer = verdict.text,
+                                        reason = "",
+                                        latencyMs = targetElapsed
+                                    )
+                                }
+                                else -> {
+                                    com.multiai.browser.data.export.BroadcastResult(
+                                        tabId = target.tabId,
+                                        sent = true,
+                                        answer = "",
+                                        reason = verdict?.let { AnswerWait.sentence(it) }
+                                            ?: "the prompt was sent, and no answer was read back",
+                                        latencyMs = targetElapsed
+                                    )
+                                }
+                            }
                         }
                     }
+                    jobs.mapNotNull { it.await() }
                 }
             } finally {
                 webViewPool.setSummarizingTabs(emptySet())
@@ -5307,7 +5309,7 @@ class BrowserViewModel(application: Application) :
                 targets = targets,
                 results = results,
                 startedAtMs = startedAtMs,
-                stoppedAtDeadline = stoppedAtDeadline
+                stoppedAtDeadline = stoppedAtDeadline.get()
             )
             _uiState.update {
                 it.copy(latestBroadcastRun = run, showBroadcastResultsDialog = true)
@@ -5893,6 +5895,14 @@ class BrowserViewModel(application: Application) :
     fun addPromptToQueue(prompt: String) {
         val clean = prompt.trim()
         if (clean.isEmpty()) return
+        // r412: persistence caps at MAX_ITEMS; keep the in-memory queue on that same limit so a prompt that
+        // was accepted into state cannot silently disappear after the next restart.
+        if (_uiState.value.promptQueue.size >= PromptQueueCodec.MAX_ITEMS) {
+            _snackbarEvents.tryEmit(
+                "Queue is full (${PromptQueueCodec.MAX_ITEMS} prompts). Remove one before adding another."
+            )
+            return
+        }
         _uiState.update { state ->
             val updated = state.promptQueue + clean
             promptQueueStore.save(updated)
@@ -5935,10 +5945,18 @@ class BrowserViewModel(application: Application) :
     fun startPromptQueue() {
         val state = _uiState.value
         if (state.isPromptQueueRunning || state.promptQueue.isEmpty()) return
-        val tabId = state.activeTabId
-        val tab = state.tabs[tabId] ?: state.activeTab
         promptQueueJob?.cancel()
         promptQueueJob = viewModelScope.launch {
+            // r412: read the target tab inside the coroutine, not from the state captured before launch.
+            // The active tab can change or close between the tap and the moment this job starts.
+            val tab = _uiState.value.tabs[_uiState.value.activeTabId]
+            if (tab == null) {
+                _uiState.update {
+                    it.copy(isPromptQueueRunning = false, promptQueueStatus = "Stopped: target tab closed")
+                }
+                return@launch
+            }
+            val tabId = tab.tabId
             webViewPool.setSummarizingTabs(setOf(tabId))
             _uiState.update { it.copy(isPromptQueueRunning = true, promptQueueStatus = "Starting queue...") }
             var completed = 0
@@ -5977,7 +5995,7 @@ class BrowserViewModel(application: Application) :
                     }
                     val currentTab = _uiState.value.tabs[tabId] ?: tab
                     val profile = scraperConfigRepository.getProfile(currentTab.provider.id, currentTab.currentUrl)
-                    awaitAnswer(
+                    val verdict = awaitAnswer(
                         tabId = tabId,
                         providerId = currentTab.provider.id,
                         providerLabel = currentTab.customLabel,
@@ -5986,6 +6004,10 @@ class BrowserViewModel(application: Application) :
                         profile = profile,
                         beforeLength = before
                     )
+                    if (verdict is AnswerWait.Verdict.TabClosed) {
+                        _uiState.update { it.copy(promptQueueStatus = "Stopped: target tab closed") }
+                        return@launch
+                    }
                     completed++
                 }
                 _uiState.update {
@@ -6068,6 +6090,12 @@ class BrowserViewModel(application: Application) :
         while (waited < AnswerWait.ANSWER_WINDOW_MS) {
             delay(AnswerWait.POLL_INTERVAL_MS)
             waited += AnswerWait.POLL_INTERVAL_MS
+            // r412: a closed tab has no page to grow and no answer to read; waiting out the whole window
+            // would hold a comparison slot or a prompt queue run for nothing.
+            if (tabId !in _uiState.value.tabs) {
+                DiagnosticRecorder.logSync("COMPARE", "tab closed while waiting for " + providerId)
+                return AnswerWait.Verdict.TabClosed
+            }
             val now = pageTextLength(tabId)
             growth = (now - beforeLength).coerceAtLeast(0)
             // Nothing has been written yet: one more poll, and no transcript read in the meantime.

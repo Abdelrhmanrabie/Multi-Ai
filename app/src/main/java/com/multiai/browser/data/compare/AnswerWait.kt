@@ -46,6 +46,9 @@ object AnswerWait {
 
         /** The send path refused, with its own reason. */
         data class SendFailed(val reason: String) : Verdict()
+
+        /** r412: the target tab was closed while the app was waiting for its answer. */
+        data object TabClosed : Verdict()
     }
 
     /**
@@ -73,6 +76,7 @@ object AnswerWait {
             "the send did not finish in " + seconds(verdict.waitedMs) + "s, so the app stopped waiting. The " +
                 "prompt may be sitting in that tab's box, unsent."
         is Verdict.SendFailed -> verdict.reason.ifBlank { "the send failed and gave no reason" }
+        is Verdict.TabClosed -> "the tab was closed before an answer was read."
     }
 
     /** Seconds, rounded to something a person would say. */
